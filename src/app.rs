@@ -8,7 +8,7 @@ use crate::engine::{
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
     TranscriptionEngine,
 };
-use crate::transcript::{upsert_entry, TranscriptEntry};
+use crate::transcript::{upsert_entry, EntryState, Speaker, TranscriptEntry};
 
 pub struct BuddyApp {
     pipeline: Option<AudioPipeline>,
@@ -19,6 +19,7 @@ pub struct BuddyApp {
     preview_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>>,
     confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>>,
     egui_ctx: egui::Context,
+    auto_scroll: bool,
 }
 
 impl BuddyApp {
@@ -71,6 +72,7 @@ impl BuddyApp {
             preview_engine,
             confirmed_engine,
             egui_ctx: cc.egui_ctx.clone(),
+            auto_scroll: true,
         }
     }
 }
@@ -118,9 +120,9 @@ impl eframe::App for BuddyApp {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical()
+            let scroll_output = egui::ScrollArea::vertical()
                 .auto_shrink(false)
-                .stick_to_bottom(true)
+                .stick_to_bottom(self.auto_scroll)
                 .show(ui, |ui| {
                     if self.entries.is_empty() {
                         ui.label("Press Start and speak into your microphone.");
@@ -128,13 +130,50 @@ impl eframe::App for BuddyApp {
                         for entry in &self.entries {
                             let dt: DateTime<Local> = entry.timestamp.into();
                             let time_str = dt.format("%H:%M:%S").to_string();
-                            ui.label(format!(
+
+                            let text_color = if entry.state == EntryState::Provisional {
+                                ui.visuals().weak_text_color()
+                            } else {
+                                ui.visuals().text_color()
+                            };
+
+                            let label = egui::RichText::new(format!(
                                 "[{}] {}: {}",
                                 time_str, entry.speaker, entry.text
-                            ));
+                            ))
+                            .color(text_color);
+
+                            match entry.speaker {
+                                Speaker::You => {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::TOP),
+                                        |ui| {
+                                            ui.label(label);
+                                        },
+                                    );
+                                }
+                                Speaker::Them => {
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::TOP),
+                                        |ui| {
+                                            ui.label(label);
+                                        },
+                                    );
+                                }
+                            }
                         }
                     }
                 });
+
+            // Detect if user scrolled up; re-enable auto-scroll when they return to bottom.
+            let at_bottom = scroll_output.state.offset.y + scroll_output.inner_rect.height()
+                >= scroll_output.content_size.y - 2.0;
+            if at_bottom {
+                self.auto_scroll = true;
+            } else if ui.input(|i| i.smooth_scroll_delta.y != 0.0)
+            {
+                self.auto_scroll = false;
+            }
         });
     }
 }

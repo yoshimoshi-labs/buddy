@@ -33,11 +33,15 @@ pub struct TranscriptEntry {
 
 /// Upsert a `TranscriptEntry` into a list keyed by `utterance_id`.
 /// Returns `true` if a new entry was appended.
+/// A late provisional arriving after a confirmed entry for the same utterance is silently ignored.
 pub fn upsert_entry(entries: &mut Vec<TranscriptEntry>, incoming: TranscriptEntry) -> bool {
     if let Some(existing) = entries
         .iter_mut()
         .find(|e| e.utterance_id == incoming.utterance_id)
     {
+        if existing.state == EntryState::Confirmed && incoming.state == EntryState::Provisional {
+            return false;
+        }
         existing.text = incoming.text;
         existing.state = incoming.state;
         false
@@ -79,6 +83,25 @@ mod tests {
         upsert_entry(
             &mut entries,
             make_entry(id, "hello world", EntryState::Confirmed),
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].text, "hello world");
+        assert_eq!(entries[0].state, EntryState::Confirmed);
+    }
+
+    #[test]
+    fn late_provisional_after_confirmed_is_ignored() {
+        let mut entries = Vec::new();
+        let id = Uuid::new_v4();
+        upsert_entry(&mut entries, make_entry(id, "hello", EntryState::Provisional));
+        upsert_entry(
+            &mut entries,
+            make_entry(id, "hello world", EntryState::Confirmed),
+        );
+        // Late provisional must not overwrite the confirmed entry
+        upsert_entry(
+            &mut entries,
+            make_entry(id, "stale preview", EntryState::Provisional),
         );
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].text, "hello world");
