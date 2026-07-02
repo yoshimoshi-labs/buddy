@@ -3,12 +3,16 @@ use std::sync::mpsc;
 use ringbuf::traits::{Consumer, Observer};
 
 use super::mic::{create_ring_buffer, MicCapture};
+use super::system::{create_ring_buffer as create_system_ring_buffer, SystemCapture, start_system_segmenter};
 use crate::transcript::TranscriptEntry;
 
 pub struct AudioPipeline {
     _mic: MicCapture,
+    system: Option<SystemCapture>,
     segmenter_thread: Option<std::thread::JoinHandle<()>>,
+    system_segmenter_thread: Option<std::thread::JoinHandle<()>>,
     stop_tx: mpsc::SyncSender<()>,
+    system_stop_tx: Option<mpsc::SyncSender<()>>,
 }
 
 impl AudioPipeline {
@@ -21,15 +25,16 @@ impl AudioPipeline {
         use super::{AudioSource, ChunkPass};
         use crate::transcript::{EntryState, Speaker};
 
+        // --- Mic path ---
         let (producer, mut consumer) = create_ring_buffer();
         let mic = MicCapture::start(producer)?;
 
         let (chunk_tx, chunk_rx) = mpsc::channel::<super::UtteranceChunk>();
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(0);
 
-        let chunk_tx_seg = chunk_tx.clone();
+        let chunk_tx_mic = chunk_tx.clone();
         let seg_thread = std::thread::Builder::new()
-            .name("segmenter".into())
+            .name("mic-segmenter".into())
             .spawn(move || {
                 let mut segmenter = UtteranceSegmenter::new(
                     |frame: &[f32]| {
@@ -38,7 +43,7 @@ impl AudioPipeline {
                             .sqrt();
                         if rms > 0.01 { 0.9 } else { 0.0 }
                     },
-                    chunk_tx_seg,
+                    chunk_tx_mic,
                     AudioSource::Mic,
                 );
 
@@ -70,6 +75,20 @@ impl AudioPipeline {
                 }
             })?;
 
+        // --- System audio path ---
+        let (system_capture, system_segmenter_thread, system_stop_tx) =
+            match create_system_path(chunk_tx.clone()) {
+                Ok(triplet) => {
+                    let (cap, thread, tx) = triplet;
+                    (Some(cap), Some(thread), Some(tx))
+                }
+                Err(e) => {
+                    log::warn!("System audio unavailable: {e}");
+                    (None, None, None)
+                }
+            };
+
+        // --- Confirmed worker ---
         std::thread::Builder::new()
             .name("confirmed-worker".into())
             .spawn(move || {
@@ -100,15 +119,44 @@ impl AudioPipeline {
 
         Ok(Self {
             _mic: mic,
+            system: system_capture,
             segmenter_thread: Some(seg_thread),
+            system_segmenter_thread,
             stop_tx,
+            system_stop_tx,
         })
     }
 
     pub fn stop(mut self) {
+        // Stop mic segmenter
         let _ = self.stop_tx.send(());
         if let Some(t) = self.segmenter_thread.take() {
             let _ = t.join();
         }
+
+        // Stop system segmenter then the capture process
+        if let Some(tx) = self.system_stop_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.system_segmenter_thread.take() {
+            let _ = t.join();
+        }
+        if let Some(cap) = self.system.take() {
+            cap.stop();
+        }
     }
+}
+
+fn create_system_path(
+    chunk_tx: mpsc::Sender<super::UtteranceChunk>,
+) -> anyhow::Result<(
+    SystemCapture,
+    std::thread::JoinHandle<()>,
+    mpsc::SyncSender<()>,
+)> {
+    let (producer, consumer) = create_system_ring_buffer();
+    let capture = SystemCapture::start(producer)?;
+    let (sys_stop_tx, sys_stop_rx) = mpsc::sync_channel::<()>(0);
+    let seg_thread = start_system_segmenter(consumer, chunk_tx, sys_stop_rx)?;
+    Ok((capture, seg_thread, sys_stop_tx))
 }
