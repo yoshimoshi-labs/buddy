@@ -1,6 +1,7 @@
 docs/
 .claude/
 
+out.pcm
 # Added by cargo
 
 /target

@@ -21,9 +21,10 @@ cpal = "0.15"
 rubato = "3"
 ringbuf = "0.5"
 whisper-rs = { version = "0.16", features = ["metal"] }
-ort = { version = "=2.0.0-rc.10", features = ["load-dynamic", "ndarray"] }
+ort = { version = "=2.0.0-rc.10", features = ["download-binaries", "copy-dylibs", "ndarray"] }
 voice_activity_detector = "0.2"
 hf-hub = "0.3"
+ureq = { version = "2", default-features = false, features = ["tls"] }
 ndarray = "0.16"
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 directories = "6"

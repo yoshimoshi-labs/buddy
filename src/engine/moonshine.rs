@@ -3,13 +3,16 @@ use hf_hub::api::sync::Api;
 use ndarray::IxDyn;
 use ort::session::Session;
 use ort::value::{DynValue, Tensor};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokenizers::Tokenizer;
 
 use super::TranscriptionEngine;
 
 const MOONSHINE_REPO: &str = "UsefulSensors/moonshine";
-// Hardcoded from the moonshine Python source; BOS=<|startoftranscript|>, EOS=<|endoftext|>.
+// hf-hub 0.3 cannot download non-LFS (git-tracked) files; fetch the tokenizer directly.
+const TOKENIZER_URL_BASE: &str =
+    "https://huggingface.co/UsefulSensors/moonshine/resolve/main/ctranslate2";
+// BOS=<|startoftranscript|>, EOS=<|endoftext|> — hardcoded from moonshine Python source.
 const BOS_TOKEN: i64 = 1;
 const EOS_TOKEN: i64 = 2;
 const MAX_DECODE_TOKENS: usize = 100;
@@ -24,26 +27,68 @@ pub struct MoonshineModels {
 
 /// Resolve Moonshine ONNX model files from HuggingFace Hub.
 /// Files are cached locally by hf-hub on first access.
+///
+/// Repo layout (UsefulSensors/moonshine):
+///   onnx/{size}/preprocess.onnx
+///   onnx/{size}/encode.onnx
+///   onnx/{size}/uncached_decode.onnx   ← first-token decoder (no KV cache)
+///   onnx/{size}/cached_decode.onnx     ← autoregressive decoder (with KV cache)
+///
+/// The tokenizer.json is a non-LFS git-tracked file; hf-hub 0.3 cannot download those,
+/// so we fetch it directly with ureq and cache it alongside the ONNX files.
 pub fn resolve_moonshine_models(size: &str) -> Result<MoonshineModels> {
     let api = Api::new().context("Failed to init HuggingFace API")?;
     let repo = api.model(MOONSHINE_REPO.to_string());
+
+    let preprocess = repo
+        .get(&format!("onnx/{size}/preprocess.onnx"))
+        .with_context(|| format!("Failed to download onnx/{size}/preprocess.onnx"))?;
+    let encode = repo
+        .get(&format!("onnx/{size}/encode.onnx"))
+        .with_context(|| format!("Failed to download onnx/{size}/encode.onnx"))?;
+    let decoder_init = repo
+        .get(&format!("onnx/{size}/uncached_decode.onnx"))
+        .with_context(|| format!("Failed to download onnx/{size}/uncached_decode.onnx"))?;
+    let decoder_step = repo
+        .get(&format!("onnx/{size}/cached_decode.onnx"))
+        .with_context(|| format!("Failed to download onnx/{size}/cached_decode.onnx"))?;
+
+    // Cache tokenizer beside the ONNX files (all land in the same snapshot dir).
+    let tokenizer = preprocess
+        .parent()
+        .context("ONNX path has no parent")?
+        .join("tokenizer.json");
+    if !tokenizer.exists() {
+        download_to_file(
+            &format!("{TOKENIZER_URL_BASE}/{size}/tokenizer.json"),
+            &tokenizer,
+        )
+        .context("Failed to download moonshine tokenizer.json")?;
+    }
+
     Ok(MoonshineModels {
-        preprocess: repo
-            .get(&format!("{size}/preprocess.onnx"))
-            .with_context(|| format!("Failed to download {size}/preprocess.onnx"))?,
-        encode: repo
-            .get(&format!("{size}/encode.onnx"))
-            .with_context(|| format!("Failed to download {size}/encode.onnx"))?,
-        decoder_init: repo
-            .get(&format!("{size}/decoder_init.onnx"))
-            .with_context(|| format!("Failed to download {size}/decoder_init.onnx"))?,
-        decoder_step: repo
-            .get(&format!("{size}/decoder_step.onnx"))
-            .with_context(|| format!("Failed to download {size}/decoder_step.onnx"))?,
-        tokenizer: repo
-            .get("tokenizer.json")
-            .context("Failed to download moonshine tokenizer.json")?,
+        preprocess,
+        encode,
+        decoder_init,
+        decoder_step,
+        tokenizer,
     })
+}
+
+fn download_to_file(url: &str, dest: &Path) -> Result<()> {
+    use std::io::Read;
+    let response = ureq::get(url)
+        .call()
+        .with_context(|| format!("GET {url}"))?;
+    // Read the full body before creating the file, so a failed download can't
+    // leave a truncated file behind for the exists() cache check to pick up.
+    let mut body = Vec::new();
+    response
+        .into_reader()
+        .read_to_end(&mut body)
+        .context("Failed to read response body")?;
+    std::fs::write(dest, &body)?;
+    Ok(())
 }
 
 pub struct MoonshineEngine {
@@ -52,12 +97,6 @@ pub struct MoonshineEngine {
     decoder_init: Session,
     decoder_step: Session,
     tokenizer: Tokenizer,
-    // Pre-resolved input/output names (derived from session metadata at load time).
-    preprocess_input_name: String,
-    encode_input_name: String,
-    encode_output_name: String,
-    dec_enc_input: String,
-    dec_ids_input: String,
     model_label: String,
 }
 
@@ -74,53 +113,14 @@ impl MoonshineEngine {
         let decoder_init = Session::builder()
             .context("session builder")?
             .commit_from_file(&models.decoder_init)
-            .context("load decoder_init.onnx")?;
+            .context("load uncached_decode.onnx")?;
         let decoder_step = Session::builder()
             .context("session builder")?
             .commit_from_file(&models.decoder_step)
-            .context("load decoder_step.onnx")?;
+            .context("load cached_decode.onnx")?;
 
         let tokenizer = Tokenizer::from_file(&models.tokenizer)
             .map_err(|e| anyhow::anyhow!("Failed to load moonshine tokenizer: {e}"))?;
-
-        // Cache input/output names so transcribe() doesn't need to borrow sessions while
-        // SessionOutputs<'_> (which extends the mutable borrow) is still alive.
-        let preprocess_input_name = preprocess
-            .inputs
-            .first()
-            .context("preprocess has no inputs")?
-            .name
-            .clone();
-        let encode_input_name = encode
-            .inputs
-            .first()
-            .context("encode has no inputs")?
-            .name
-            .clone();
-        let encode_output_name = encode
-            .outputs
-            .first()
-            .context("encode has no outputs")?
-            .name
-            .clone();
-
-        // Identify encoder and token inputs by name hint, then positional fallback.
-        let dec_enc_input = decoder_init
-            .inputs
-            .iter()
-            .find(|i| i.name.contains("encoder"))
-            .or_else(|| decoder_init.inputs.first())
-            .context("decoder_init: cannot identify encoder input")?
-            .name
-            .clone();
-        let dec_ids_input = decoder_init
-            .inputs
-            .iter()
-            .find(|i| i.name.contains("input_id") || i.name.contains("tokens"))
-            .or_else(|| decoder_init.inputs.get(1))
-            .context("decoder_init: cannot identify input_ids input")?
-            .name
-            .clone();
 
         Ok(Self {
             preprocess,
@@ -128,11 +128,6 @@ impl MoonshineEngine {
             decoder_init,
             decoder_step,
             tokenizer,
-            preprocess_input_name,
-            encode_input_name,
-            encode_output_name,
-            dec_enc_input,
-            dec_ids_input,
             model_label: model_label.into(),
         })
     }
@@ -146,9 +141,9 @@ fn f32_tensor(data: Vec<f32>, shape: Vec<i64>) -> Result<DynValue> {
         .into_dyn())
 }
 
-fn i64_1x1(val: i64) -> Result<DynValue> {
-    Ok(Tensor::<i64>::from_array(([1i64, 1i64], vec![val]))
-        .context("build i64 [1,1] tensor")?
+fn i32_tensor(data: Vec<i32>, shape: Vec<i64>) -> Result<DynValue> {
+    Ok(Tensor::<i32>::from_array((shape, data))
+        .context("build i32 tensor")?
         .into_dyn())
 }
 
@@ -162,56 +157,75 @@ fn argmax(logits: &[f32]) -> i64 {
 }
 
 // ─── TranscriptionEngine impl ─────────────────────────────────────────────────
+//
+// Session interface (all inputs/outputs use positional `args_N` names):
+//
+//   preprocess:       args_0=[1,samples]          → sequential=[1,T,C]
+//   encode:           args_0=[1,T,C], args_1=[1]  → layer_normalization_12=[1,T,H]
+//   uncached_decode:  args_0=enc, args_1=[1,1], args_2=[1]
+//                     → reversible_embedding (logits) + 24 KV tensors
+//   cached_decode:    args_0=enc, args_1=[1,1], args_2=[1], args_3..args_26=KV
+//                     → reversible_embedding (logits) + 24 new KV tensors
 
 impl TranscriptionEngine for MoonshineEngine {
     fn transcribe(&mut self, audio: &[f32], _sample_rate: u32) -> Result<String> {
         // 1. Preprocess: raw audio → mel features
-        let audio_dyn = f32_tensor(audio.to_vec(), vec![1, audio.len() as i64])?;
-        let features_dyn: DynValue = {
+        let audio_tensor =
+            f32_tensor(audio.to_vec(), vec![1, audio.len() as i64]).context("preprocess input")?;
+        let (mel_data, mel_shape, seq_len) = {
             let pre_out = self
                 .preprocess
-                .run(vec![(self.preprocess_input_name.clone(), audio_dyn)])
+                .run(vec![("args_0".to_string(), audio_tensor)])
                 .context("preprocess run")?;
-            pre_out
-                .into_iter()
-                .next()
-                .map(|(_, v)| v)
-                .context("preprocess produced no output")?
-        }; // mutable borrow of self.preprocess released here
+            let mel = pre_out["sequential"]
+                .try_extract_array::<f32>()
+                .context("extract mel features")?;
+            let shape: Vec<i64> = mel.shape().iter().map(|&s| s as i64).collect();
+            // seq_len = number of time frames in the mel spectrogram (axis 1 of [1, T, C]).
+            // encode args_1 and decoder args_2 both expect int32.
+            let seq_len = mel.shape()[1] as i32;
+            (mel.iter().copied().collect::<Vec<f32>>(), shape, seq_len)
+        };
 
-        // 2. Encode: mel features → encoder hidden states
+        // 2. Encode: mel features + seq_len → encoder hidden states
         let encoder_arr: ndarray::ArrayD<f32> = {
+            let mel_tensor = f32_tensor(mel_data, mel_shape).context("encode input")?;
+            let seq_len_tensor = i32_tensor(vec![seq_len], vec![1]).context("seq_len tensor")?;
+
             let enc_out = self
                 .encode
-                .run(vec![(self.encode_input_name.clone(), features_dyn)])
+                .run(vec![
+                    ("args_0".to_string(), mel_tensor),
+                    ("args_1".to_string(), seq_len_tensor),
+                ])
                 .context("encode run")?;
-            // Extract before enc_out is dropped (release of self.encode's mutable borrow).
-            let view = enc_out[self.encode_output_name.as_str()]
+            enc_out["layer_normalization_12"]
                 .try_extract_array::<f32>()
-                .context("extract encoder output")?;
-            view.to_owned()
-        }; // mutable borrow of self.encode released here
+                .context("extract encoder output")?
+                .to_owned()
+        };
 
-        // Rebuild encoder DynValue for each decode step.
-        // Cost: ~48 KB memcpy per token for moonshine-tiny [1, ~47, 256].
+        // Rebuild encoder DynValue for each decode call (cheap for tiny: ~[1, T, 288]).
         let make_enc = || -> Result<DynValue> {
             let shape: Vec<i64> = encoder_arr.shape().iter().map(|&s| s as i64).collect();
             f32_tensor(encoder_arr.iter().copied().collect(), shape)
         };
+        let make_seq_len = || i32_tensor(vec![seq_len], vec![1]);
 
-        // 3. Decoder init: [BOS] → first token logits + initial KV cache
+        // 3. Uncached decode (first token from BOS).
+        // Input order: args_0=token_ids(int32), args_1=encoder(float), args_2=seq_len(int32)
         let (first_token, mut kv_cache) = {
-            let init_inputs: Vec<(String, DynValue)> = vec![
-                (self.dec_enc_input.clone(), make_enc()?),
-                (self.dec_ids_input.clone(), i64_1x1(BOS_TOKEN)?),
-            ];
             let init_out = self
                 .decoder_init
-                .run(init_inputs)
-                .context("decoder_init run")?;
+                .run(vec![
+                    ("args_0".to_string(), i32_tensor(vec![BOS_TOKEN as i32], vec![1, 1])?),
+                    ("args_1".to_string(), make_enc()?),
+                    ("args_2".to_string(), make_seq_len()?),
+                ])
+                .context("uncached_decode run")?;
 
             let first = {
-                let lv = init_out["logits"]
+                let lv = init_out["reversible_embedding"]
                     .try_extract_array::<f32>()
                     .context("extract init logits")?;
                 let flat = lv
@@ -221,39 +235,44 @@ impl TranscriptionEngine for MoonshineEngine {
                 argmax(flat.as_slice().context("init logits not contiguous")?)
             };
 
-            // Consume outputs: keep KV cache, discard logits.
-            let kv: Vec<(String, DynValue)> = init_out
+            // Collect the KV cache (all outputs except logits), preserving output order.
+            let kv: Vec<DynValue> = init_out
                 .into_iter()
-                .filter(|(k, _)| *k != "logits")
-                .map(|(k, v)| (k.to_string(), v))
+                .filter(|(k, _)| *k != "reversible_embedding")
+                .map(|(_, v)| v)
                 .collect();
 
             (first, kv)
-        }; // mutable borrow of self.decoder_init released here
+        };
 
         if first_token == EOS_TOKEN {
             return Ok(String::new());
         }
         let mut tokens: Vec<i64> = vec![first_token];
 
-        // 4. Autoregressive decode loop
+        // 4. Cached decode loop: args_0=last_token, args_1=enc, args_2=seq_len,
+        //    args_3.. = prior KV cache tensors.
         for _ in 1..MAX_DECODE_TOKENS {
             let last = *tokens.last().unwrap();
 
+            // Input order matches uncached_decode: token_ids, encoder, seq_len, KV...
             let mut step_inputs: Vec<(String, DynValue)> = vec![
-                (self.dec_enc_input.clone(), make_enc()?),
-                (self.dec_ids_input.clone(), i64_1x1(last)?),
+                ("args_0".to_string(), i32_tensor(vec![last as i32], vec![1, 1])?),
+                ("args_1".to_string(), make_enc()?),
+                ("args_2".to_string(), make_seq_len()?),
             ];
-            step_inputs.extend(kv_cache);
+            for (i, v) in kv_cache.into_iter().enumerate() {
+                step_inputs.push((format!("args_{}", i + 3), v));
+            }
 
             let (next_token, new_kv) = {
                 let step_out = self
                     .decoder_step
                     .run(step_inputs)
-                    .context("decoder_step run")?;
+                    .context("cached_decode run")?;
 
                 let tok = {
-                    let lv = step_out["logits"]
+                    let lv = step_out["reversible_embedding"]
                         .try_extract_array::<f32>()
                         .context("extract step logits")?;
                     let flat = lv
@@ -263,14 +282,14 @@ impl TranscriptionEngine for MoonshineEngine {
                     argmax(flat.as_slice().context("step logits not contiguous")?)
                 };
 
-                let kv: Vec<(String, DynValue)> = step_out
+                let kv: Vec<DynValue> = step_out
                     .into_iter()
-                    .filter(|(k, _)| *k != "logits")
-                    .map(|(k, v)| (k.to_string(), v))
+                    .filter(|(k, _)| *k != "reversible_embedding")
+                    .map(|(_, v)| v)
                     .collect();
 
                 (tok, kv)
-            }; // mutable borrow of self.decoder_step released here
+            };
 
             kv_cache = new_kv;
 
@@ -280,7 +299,7 @@ impl TranscriptionEngine for MoonshineEngine {
             tokens.push(next_token);
         }
 
-        // 5. Decode token IDs to text
+        // 5. Decode token IDs to text.
         let ids: Vec<u32> = tokens.iter().map(|&t| t as u32).collect();
         self.tokenizer
             .decode(&ids, true)
