@@ -1,0 +1,31 @@
+[package]
+name = "buddy"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "buddy"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+rubato = "3"
+ringbuf = "0.5"
+whisper-rs = { version = "0.16", features = ["metal"] }
+ort = { version = "=2.0.0-rc.10", features = ["load-dynamic"] }
+voice_activity_detector = "0.2"
+hf-hub = "0.3"
+directories = "6"
+confy = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+eframe = "0.35"
+egui = "0.35"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+
+[dev-dependencies]
+approx = "0.5"

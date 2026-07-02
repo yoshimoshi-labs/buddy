@@ -1,0 +1,7 @@
+docs/
+.claude/
+
+# Added by cargo
+
+/target
+
