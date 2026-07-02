@@ -1,0 +1,12 @@
+{
+  "": {
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/primary.swiftdeps"
+  },
+  "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/Tests/buddy-sck-helperTests/ResamplerTests.swift": {
+    "dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/ResamplerTests.d",
+    "object": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/ResamplerTests.swift.o",
+    "swiftmodule": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/ResamplerTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/ResamplerTests.swiftdeps",
+    "diagnostics": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperTests.build/ResamplerTests.dia"
+  }
+}

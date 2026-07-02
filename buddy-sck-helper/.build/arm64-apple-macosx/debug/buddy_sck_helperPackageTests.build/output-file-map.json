@@ -1,0 +1,12 @@
+{
+  "": {
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/primary.swiftdeps"
+  },
+  "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy-sck-helperPackageTests.derived/runner.swift": {
+    "dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/runner.d",
+    "object": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/runner.swift.o",
+    "swiftmodule": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/runner~partial.swiftmodule",
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/runner.swiftdeps",
+    "diagnostics": "/Users/yash/Documents/workspace/buddy/buddy/buddy-sck-helper/.build/arm64-apple-macosx/debug/buddy_sck_helperPackageTests.build/runner.dia"
+  }
+}
