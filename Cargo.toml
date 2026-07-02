@@ -2,19 +2,30 @@
 name = "buddy"
 version = "0.1.0"
 edition = "2021"
+default-run = "buddy"
+
+[lib]
+name = "buddy"
+path = "src/lib.rs"
 
 [[bin]]
 name = "buddy"
 path = "src/main.rs"
+
+[[bin]]
+name = "bench_moonshine"
+path = "src/bin/bench_moonshine.rs"
 
 [dependencies]
 cpal = "0.15"
 rubato = "3"
 ringbuf = "0.5"
 whisper-rs = { version = "0.16", features = ["metal"] }
-ort = { version = "=2.0.0-rc.10", features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.10", features = ["load-dynamic", "ndarray"] }
 voice_activity_detector = "0.2"
 hf-hub = "0.3"
+ndarray = "0.16"
+tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 directories = "6"
 confy = "2"
 chrono = { version = "0.4", features = ["serde"] }
