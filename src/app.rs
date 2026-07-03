@@ -3,6 +3,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use chrono::{DateTime, Local};
 
 use crate::audio::pipeline::AudioPipeline;
+use crate::audio::supervisor::SystemAudioStatus;
 use crate::engine::{
     moonshine::{resolve_moonshine_models, MoonshineEngine},
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
@@ -30,6 +31,9 @@ pub struct BuddyApp {
     // Engine hot-swap state.
     is_switching_engine: bool,
     swap_done_rx: Option<mpsc::Receiver<()>>,
+    // System audio supervisor status.
+    system_status: SystemAudioStatus,
+    status_rx: Option<mpsc::Receiver<SystemAudioStatus>>,
 }
 
 impl BuddyApp {
@@ -87,6 +91,8 @@ impl BuddyApp {
             running_apps: Vec::new(),
             is_switching_engine: false,
             swap_done_rx: None,
+            system_status: SystemAudioStatus::Disabled,
+            status_rx: None,
         }
     }
 
@@ -341,6 +347,14 @@ impl eframe::App for BuddyApp {
             }
         }
 
+        // Poll system audio status updates from the supervisor.
+        if let Some(rx) = &self.status_rx {
+            while let Ok(status) = rx.try_recv() {
+                self.system_status = status;
+                ctx.request_repaint();
+            }
+        }
+
         while let Ok(entry) = self.transcript_rx.try_recv() {
             if entry.state == EntryState::Confirmed {
                 if let Some(sf) = &mut self.session_file {
@@ -372,6 +386,8 @@ impl eframe::App for BuddyApp {
                         }
                         self.session_file = None;
                         self.is_recording = false;
+                        self.status_rx = None;
+                        self.system_status = SystemAudioStatus::Disabled;
                     } else {
                         match AudioPipeline::start(
                             self.transcript_tx.clone(),
@@ -380,8 +396,9 @@ impl eframe::App for BuddyApp {
                             Arc::clone(&self.confirmed_engine),
                             self.current_settings.selected_apps.clone(),
                         ) {
-                            Ok(pipeline) => {
+                            Ok((pipeline, status_rx)) => {
                                 self.pipeline = Some(pipeline);
+                                self.status_rx = Some(status_rx);
                                 self.is_recording = true;
                                 match SessionFile::create() {
                                     Ok(sf) => {
@@ -397,7 +414,25 @@ impl eframe::App for BuddyApp {
                 }
 
                 if self.is_recording {
-                    ui.label("● Recording");
+                    ui.label("● Mic");
+                    match &self.system_status {
+                        SystemAudioStatus::Running => {
+                            ui.label("● System");
+                        }
+                        SystemAudioStatus::Reconnecting => {
+                            ui.colored_label(
+                                egui::Color32::YELLOW,
+                                "System audio lost — reconnecting…",
+                            );
+                        }
+                        SystemAudioStatus::MicOnly => {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(255, 140, 0),
+                                "⚠ System audio unavailable (mic only)",
+                            );
+                        }
+                        SystemAudioStatus::Disabled => {}
+                    }
                 }
 
                 ui.separator();

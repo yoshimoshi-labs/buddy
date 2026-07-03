@@ -1,6 +1,7 @@
 pub mod mic;
 pub mod pipeline;
 pub mod segmenter;
+pub mod supervisor;
 pub mod system;
 
 use serde::{Deserialize, Serialize};

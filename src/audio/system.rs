@@ -36,7 +36,12 @@ pub struct SystemCapture {
 }
 
 impl SystemCapture {
-    pub fn start(producer: SystemProducer, apps: &[String]) -> anyhow::Result<Self> {
+    /// Spawns the helper process. Returns `(capture, eof_rx)` where `eof_rx` fires once
+    /// when the PCM reader thread exits (pipe EOF or error).
+    pub fn start(
+        producer: SystemProducer,
+        apps: &[String],
+    ) -> anyhow::Result<(Self, std::sync::mpsc::Receiver<()>)> {
         anyhow::ensure!(!apps.is_empty(), "no apps selected for system audio capture");
         let helper_path = find_helper_binary()?;
 
@@ -51,19 +56,24 @@ impl SystemCapture {
         let stdout = child.stdout.take().expect("stdout piped");
         let stderr = child.stderr.take().expect("stderr piped");
 
+        let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
+
         let reader_thread = thread::Builder::new()
             .name("system-audio-reader".into())
-            .spawn(move || pcm_reader(stdout, producer))?;
+            .spawn(move || pcm_reader(stdout, producer, eof_tx))?;
 
         let stderr_thread = thread::Builder::new()
             .name("system-audio-stderr".into())
             .spawn(move || stderr_logger(stderr))?;
 
-        Ok(Self {
-            child,
-            reader_thread: Some(reader_thread),
-            stderr_thread: Some(stderr_thread),
-        })
+        Ok((
+            Self {
+                child,
+                reader_thread: Some(reader_thread),
+                stderr_thread: Some(stderr_thread),
+            },
+            eof_rx,
+        ))
     }
 
     pub fn stop(mut self) {
@@ -160,7 +170,7 @@ fn find_helper_binary() -> anyhow::Result<std::path::PathBuf> {
     ))
 }
 
-fn pcm_reader(mut pipe: impl Read, mut producer: SystemProducer) {
+fn pcm_reader(mut pipe: impl Read, mut producer: SystemProducer, eof_tx: std::sync::mpsc::Sender<()>) {
     let mut buf = [0u8; 4096];
     let mut leftover: Vec<u8> = Vec::new();
 
@@ -178,6 +188,8 @@ fn pcm_reader(mut pipe: impl Read, mut producer: SystemProducer) {
             }
         }
     }
+    // Signal EOF; supervisor detects this and can respawn.
+    let _ = eof_tx.send(());
 }
 
 fn stderr_logger(mut pipe: impl Read) {

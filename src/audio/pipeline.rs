@@ -5,16 +5,14 @@ use ringbuf::traits::{Consumer, Observer};
 use uuid::Uuid;
 
 use super::mic::{create_ring_buffer, MicCapture};
-use super::system::{create_ring_buffer as create_system_ring_buffer, SystemCapture, start_system_segmenter};
+use super::supervisor::{RealHelperSpawner, Supervisor, SystemAudioStatus};
 use crate::transcript::TranscriptEntry;
 
 pub struct AudioPipeline {
     _mic: MicCapture,
-    system: Option<SystemCapture>,
+    supervisor: Option<Supervisor>,
     segmenter_thread: Option<std::thread::JoinHandle<()>>,
-    system_segmenter_thread: Option<std::thread::JoinHandle<()>>,
     stop_tx: mpsc::SyncSender<()>,
-    system_stop_tx: Option<mpsc::SyncSender<()>>,
 }
 
 /// Partition a batch of chunks: forward Confirmed chunks directly (recording their IDs), and
@@ -79,13 +77,15 @@ fn transcribe_chunk(
 }
 
 impl AudioPipeline {
+    /// Start the pipeline.  Returns `(pipeline, status_rx)` where `status_rx` carries
+    /// live `SystemAudioStatus` updates for the UI status bar.
     pub fn start(
         transcript_tx: mpsc::Sender<TranscriptEntry>,
         ctx: egui::Context,
         preview_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         confirmed_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         selected_apps: Vec<String>,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, mpsc::Receiver<SystemAudioStatus>)> {
         use super::segmenter::UtteranceSegmenter;
         use super::AudioSource;
         use crate::transcript::EntryState;
@@ -141,18 +141,23 @@ impl AudioPipeline {
                 }
             })?;
 
-        // --- System audio path ---
-        let (system_capture, system_segmenter_thread, system_stop_tx) =
-            match create_system_path(chunk_tx.clone(), selected_apps) {
-                Ok(triplet) => {
-                    let (cap, thread, tx) = triplet;
-                    (Some(cap), Some(thread), Some(tx))
+        // --- System audio path (with supervisor for resilience) ---
+        let (status_tx, status_rx) = mpsc::channel::<SystemAudioStatus>();
+        let supervisor = if !selected_apps.is_empty() {
+            match spawn_initial_system_helper(chunk_tx.clone(), &selected_apps) {
+                Ok(initial) => {
+                    let _ = status_tx.send(SystemAudioStatus::Running);
+                    let spawner = RealHelperSpawner { apps: selected_apps };
+                    Some(Supervisor::start(initial, spawner, status_tx, chunk_tx.clone()))
                 }
                 Err(e) => {
                     log::warn!("System audio unavailable: {e}");
-                    (None, None, None)
+                    None
                 }
-            };
+            }
+        } else {
+            None
+        };
 
         // --- Confirmed worker ---
         let (confirmed_tx, confirmed_rx) = mpsc::channel::<super::UtteranceChunk>();
@@ -206,14 +211,15 @@ impl AudioPipeline {
                 }
             })?;
 
-        Ok(Self {
-            _mic: mic,
-            system: system_capture,
-            segmenter_thread: Some(seg_thread),
-            system_segmenter_thread,
-            stop_tx,
-            system_stop_tx,
-        })
+        Ok((
+            Self {
+                _mic: mic,
+                supervisor,
+                segmenter_thread: Some(seg_thread),
+                stop_tx,
+            },
+            status_rx,
+        ))
     }
 
     pub fn stop(mut self) {
@@ -221,32 +227,18 @@ impl AudioPipeline {
         if let Some(t) = self.segmenter_thread.take() {
             let _ = t.join();
         }
-
-        if let Some(tx) = self.system_stop_tx.take() {
-            let _ = tx.send(());
-        }
-        if let Some(t) = self.system_segmenter_thread.take() {
-            let _ = t.join();
-        }
-        if let Some(cap) = self.system.take() {
-            cap.stop();
+        if let Some(sup) = self.supervisor.take() {
+            sup.stop();
         }
     }
 }
 
-fn create_system_path(
+fn spawn_initial_system_helper(
     chunk_tx: mpsc::Sender<super::UtteranceChunk>,
-    apps: Vec<String>,
-) -> anyhow::Result<(
-    SystemCapture,
-    std::thread::JoinHandle<()>,
-    mpsc::SyncSender<()>,
-)> {
-    let (producer, consumer) = create_system_ring_buffer();
-    let capture = SystemCapture::start(producer, &apps)?;
-    let (sys_stop_tx, sys_stop_rx) = mpsc::sync_channel::<()>(0);
-    let seg_thread = start_system_segmenter(consumer, chunk_tx, sys_stop_rx)?;
-    Ok((capture, seg_thread, sys_stop_tx))
+    apps: &[String],
+) -> anyhow::Result<super::supervisor::SpawnedHelper> {
+    use super::supervisor::HelperSpawner;
+    RealHelperSpawner { apps: apps.to_vec() }.spawn(chunk_tx)
 }
 
 #[cfg(test)]
