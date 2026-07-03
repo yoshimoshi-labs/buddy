@@ -81,7 +81,6 @@ impl AudioPipeline {
     /// live `SystemAudioStatus` updates for the UI status bar.
     pub fn start(
         transcript_tx: mpsc::Sender<TranscriptEntry>,
-        ctx: egui::Context,
         preview_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         confirmed_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         selected_apps: Vec<String>,
@@ -162,7 +161,6 @@ impl AudioPipeline {
         // --- Confirmed worker ---
         let (confirmed_tx, confirmed_rx) = mpsc::channel::<super::UtteranceChunk>();
         let transcript_tx_confirmed = transcript_tx.clone();
-        let ctx_confirmed = ctx.clone();
 
         std::thread::Builder::new()
             .name("confirmed-worker".into())
@@ -170,7 +168,6 @@ impl AudioPipeline {
                 for chunk in confirmed_rx {
                     let entry = transcribe_chunk(chunk, &confirmed_engine, EntryState::Confirmed);
                     let _ = transcript_tx_confirmed.send(entry);
-                    ctx_confirmed.request_repaint();
                 }
             })?;
 
@@ -206,7 +203,6 @@ impl AudioPipeline {
                         let entry =
                             transcribe_chunk(chunk, &preview_engine, EntryState::Provisional);
                         let _ = transcript_tx.send(entry);
-                        ctx.request_repaint();
                     }
                 }
             })?;
