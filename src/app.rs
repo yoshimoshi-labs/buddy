@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 
 use chrono::{DateTime, Local};
@@ -9,8 +10,33 @@ use crate::engine::{
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
     TranscriptionEngine,
 };
+use crate::models::{self, DownloadEvent, ModelStatus};
 use crate::settings::{self, EngineChoice, RunningApp, Settings};
-use crate::transcript::{format_line, upsert_entry, EntryState, SessionFile, Speaker, TranscriptEntry};
+use crate::transcript::{
+    format_line, upsert_entry, EntryState, SessionFile, Speaker, TranscriptEntry,
+};
+
+// ─── per-model UI state ───────────────────────────────────────────────────────
+
+#[derive(Clone)]
+enum ModelUiState {
+    Ready,
+    NeedsDownload,
+    Downloading {
+        files_done: usize,
+        total: usize,
+        current: String,
+    },
+    Error(String),
+}
+
+impl ModelUiState {
+    fn is_ready(&self) -> bool {
+        matches!(self, ModelUiState::Ready)
+    }
+}
+
+// ─── app ─────────────────────────────────────────────────────────────────────
 
 pub struct BuddyApp {
     pipeline: Option<AudioPipeline>,
@@ -26,7 +52,7 @@ pub struct BuddyApp {
     // Settings
     current_settings: Settings,
     show_settings: bool,
-    // Running apps list for the settings pane (bundle_id, display_name).
+    // Running apps list for the settings pane.
     running_apps: Vec<RunningApp>,
     // Engine hot-swap state.
     is_switching_engine: bool,
@@ -34,46 +60,86 @@ pub struct BuddyApp {
     // System audio supervisor status.
     system_status: SystemAudioStatus,
     status_rx: Option<mpsc::Receiver<SystemAudioStatus>>,
+    // Model download tracking (Task 4.1).
+    model_event_tx: mpsc::Sender<(EngineChoice, DownloadEvent)>,
+    model_event_rx: mpsc::Receiver<(EngineChoice, DownloadEvent)>,
+    model_states: HashMap<EngineChoice, ModelUiState>,
 }
 
 impl BuddyApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (tx, rx) = mpsc::channel::<TranscriptEntry>();
+        let (model_tx, model_rx) = mpsc::channel::<(EngineChoice, DownloadEvent)>();
 
         let preview_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
             Arc::new(Mutex::new(Box::new(StubEngine)));
         let confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
             Arc::new(Mutex::new(Box::new(StubEngine)));
 
-        let preview_slot = Arc::clone(&preview_engine);
-        std::thread::Builder::new()
-            .name("moonshine-loader".into())
-            .spawn(move || match resolve_moonshine_models("tiny") {
-                Ok(models) => match MoonshineEngine::load(&models, "moonshine-tiny") {
-                    Ok(engine) => {
-                        *preview_slot.lock().unwrap() = Box::new(engine);
-                        log::info!("Moonshine tiny model loaded");
-                    }
-                    Err(e) => log::error!("Failed to load Moonshine model: {e}"),
-                },
-                Err(e) => log::error!("Failed to resolve Moonshine models: {e}"),
+        // Determine initial model states without downloading.
+        let all_choices = [
+            EngineChoice::WhisperTiny,
+            EngineChoice::WhisperBase,
+            EngineChoice::WhisperLargeV3Turbo,
+            EngineChoice::MoonshineTiny,
+        ];
+        let model_states: HashMap<EngineChoice, ModelUiState> = all_choices
+            .iter()
+            .map(|c| {
+                let state = match models::check_status(c) {
+                    ModelStatus::Ready => ModelUiState::Ready,
+                    ModelStatus::NeedsDownload => ModelUiState::NeedsDownload,
+                };
+                (c.clone(), state)
             })
-            .expect("failed to spawn moonshine-loader thread");
+            .collect();
+
+        // Load preview engine (Moonshine Tiny) only if already cached.
+        if model_states
+            .get(&EngineChoice::MoonshineTiny)
+            .map(|s| s.is_ready())
+            .unwrap_or(false)
+        {
+            let preview_slot = Arc::clone(&preview_engine);
+            std::thread::Builder::new()
+                .name("moonshine-loader".into())
+                .spawn(move || match resolve_moonshine_models("tiny") {
+                    Ok(models) => match MoonshineEngine::load(&models, "moonshine-tiny") {
+                        Ok(engine) => {
+                            *preview_slot.lock().unwrap() = Box::new(engine);
+                            log::info!("Moonshine tiny model loaded");
+                        }
+                        Err(e) => log::error!("Failed to load Moonshine model: {e}"),
+                    },
+                    Err(e) => log::error!("Failed to resolve Moonshine models: {e}"),
+                })
+                .expect("failed to spawn moonshine-loader thread");
+        }
 
         let current_settings = settings::load();
         let initial_engine_choice = current_settings.confirmed_engine.clone();
 
-        let confirmed_slot = Arc::clone(&confirmed_engine);
-        std::thread::Builder::new()
-            .name("whisper-loader".into())
-            .spawn(move || match load_engine_for_choice(&initial_engine_choice) {
-                Ok(engine) => {
-                    *confirmed_slot.lock().unwrap() = engine;
-                    log::info!("Confirmed engine loaded: {initial_engine_choice}");
-                }
-                Err(e) => log::error!("Failed to load confirmed engine: {e}"),
-            })
-            .expect("failed to spawn whisper-loader thread");
+        // Load confirmed engine only if already cached.
+        if model_states
+            .get(&initial_engine_choice)
+            .map(|s| s.is_ready())
+            .unwrap_or(false)
+        {
+            let confirmed_slot = Arc::clone(&confirmed_engine);
+            std::thread::Builder::new()
+                .name("whisper-loader".into())
+                .spawn(move || match load_engine_for_choice(&initial_engine_choice) {
+                    Ok(engine) => {
+                        *confirmed_slot.lock().unwrap() = engine;
+                        log::info!("Confirmed engine loaded: {initial_engine_choice}");
+                    }
+                    Err(e) => log::error!("Failed to load confirmed engine: {e}"),
+                })
+                .expect("failed to spawn whisper-loader thread");
+        }
+
+        // Mark Moonshine as downloading if we should kick off an auto-download on first launch.
+        // (We don't auto-download; user must initiate from Settings.)
 
         Self {
             pipeline: None,
@@ -93,6 +159,9 @@ impl BuddyApp {
             swap_done_rx: None,
             system_status: SystemAudioStatus::Disabled,
             status_rx: None,
+            model_event_tx: model_tx,
+            model_event_rx: model_rx,
+            model_states,
         }
     }
 
@@ -130,6 +199,92 @@ impl BuddyApp {
             })
             .expect("failed to spawn engine-swap thread");
     }
+
+    /// Starts a background download for `choice` and streams progress events into `model_states`.
+    fn start_download(&mut self, choice: EngineChoice) {
+        if matches!(
+            self.model_states.get(&choice),
+            Some(ModelUiState::Downloading { .. })
+        ) {
+            return; // already in progress
+        }
+
+        self.model_states.insert(
+            choice.clone(),
+            ModelUiState::Downloading {
+                files_done: 0,
+                total: models::model_spec(&choice).files.len(),
+                current: String::new(),
+            },
+        );
+
+        // Forward inner DownloadEvents to the tagged (EngineChoice, DownloadEvent) channel.
+        let (inner_tx, inner_rx) = mpsc::channel::<DownloadEvent>();
+        let outer_tx = self.model_event_tx.clone();
+        let ctx = self.egui_ctx.clone();
+        let forward_choice = choice.clone();
+        std::thread::spawn(move || {
+            for ev in inner_rx {
+                let _ = outer_tx.send((forward_choice.clone(), ev));
+                ctx.request_repaint();
+            }
+        });
+
+        std::thread::Builder::new()
+            .name(format!("download-{choice}"))
+            .spawn(move || {
+                if let Err(e) = models::download(&choice, &inner_tx) {
+                    let _ = inner_tx.send(DownloadEvent::Error(e.to_string()));
+                }
+            })
+            .expect("failed to spawn download thread");
+    }
+
+    /// Called when a download completes successfully for `choice`.
+    /// Loads the freshly-downloaded engine into the appropriate slot.
+    fn on_download_complete(&mut self, choice: EngineChoice) {
+        self.model_states.insert(choice.clone(), ModelUiState::Ready);
+
+        let preview_choice = EngineChoice::MoonshineTiny;
+        if choice == preview_choice {
+            let slot = Arc::clone(&self.preview_engine);
+            std::thread::Builder::new()
+                .name("moonshine-loader".into())
+                .spawn(move || match resolve_moonshine_models("tiny") {
+                    Ok(m) => match MoonshineEngine::load(&m, "moonshine-tiny") {
+                        Ok(e) => {
+                            *slot.lock().unwrap() = Box::new(e);
+                            log::info!("Moonshine tiny loaded after download");
+                        }
+                        Err(e) => log::error!("Moonshine load failed: {e}"),
+                    },
+                    Err(e) => log::error!("Moonshine resolve failed: {e}"),
+                })
+                .ok();
+        }
+
+        if choice == self.current_settings.confirmed_engine {
+            let slot = Arc::clone(&self.confirmed_engine);
+            let choice2 = choice.clone();
+            std::thread::Builder::new()
+                .name("confirmed-loader".into())
+                .spawn(move || match load_engine_for_choice(&choice2) {
+                    Ok(e) => {
+                        *slot.lock().unwrap() = e;
+                        log::info!("Confirmed engine loaded after download: {choice2}");
+                    }
+                    Err(e) => log::error!("Confirmed engine load failed: {e}"),
+                })
+                .ok();
+        }
+    }
+
+    fn confirmed_model_ready(&self) -> bool {
+        self.model_states
+            .get(&self.current_settings.confirmed_engine)
+            .map(|s| s.is_ready())
+            .unwrap_or(false)
+    }
 }
 
 fn load_engine_for_choice(
@@ -149,8 +304,8 @@ fn load_engine_for_choice(
             Ok(Box::new(WhisperEngine::load(&path, "large-v3-turbo")?))
         }
         EngineChoice::MoonshineTiny => {
-            let models = resolve_moonshine_models("tiny")?;
-            Ok(Box::new(MoonshineEngine::load(&models, "moonshine-tiny")?))
+            let m = resolve_moonshine_models("tiny")?;
+            Ok(Box::new(MoonshineEngine::load(&m, "moonshine-tiny")?))
         }
     }
 }
@@ -337,6 +492,8 @@ mod tests {
     }
 }
 
+// ─── eframe::App ─────────────────────────────────────────────────────────────
+
 impl eframe::App for BuddyApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(rx) = &self.swap_done_rx {
@@ -365,6 +522,55 @@ impl eframe::App for BuddyApp {
             }
             upsert_entry(&mut self.entries, entry);
         }
+
+        // Process model download events.
+        let mut completed: Vec<EngineChoice> = Vec::new();
+        while let Ok((choice, event)) = self.model_event_rx.try_recv() {
+            match event {
+                DownloadEvent::FileStarted {
+                    index,
+                    total,
+                    filename,
+                } => {
+                    self.model_states.insert(
+                        choice,
+                        ModelUiState::Downloading {
+                            files_done: index,
+                            total,
+                            current: filename,
+                        },
+                    );
+                }
+                DownloadEvent::FileDone { index } => {
+                    if let Some(ModelUiState::Downloading { total, current, .. }) =
+                        self.model_states.get(&choice)
+                    {
+                        let total = *total;
+                        let current = current.clone();
+                        self.model_states.insert(
+                            choice,
+                            ModelUiState::Downloading {
+                                files_done: index + 1,
+                                total,
+                                current,
+                            },
+                        );
+                    }
+                }
+                DownloadEvent::Done => {
+                    completed.push(choice);
+                }
+                DownloadEvent::Error(msg) => {
+                    log::error!("Model download error: {msg}");
+                    self.model_states
+                        .insert(choice, ModelUiState::Error(msg));
+                }
+            }
+            ctx.request_repaint();
+        }
+        for choice in completed {
+            self.on_download_complete(choice);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -373,8 +579,10 @@ impl eframe::App for BuddyApp {
                 ui.heading("Buddy");
                 ui.separator();
 
+                let model_ready = self.confirmed_model_ready();
                 let label = if self.is_recording { "Stop" } else { "Start" };
-                if ui.button(label).clicked() {
+                let start_btn = ui.add_enabled(model_ready || self.is_recording, egui::Button::new(label));
+                if start_btn.clicked() {
                     if self.is_recording {
                         if let Some(pipeline) = self.pipeline.take() {
                             pipeline.stop();
@@ -409,6 +617,38 @@ impl eframe::App for BuddyApp {
                                 }
                             }
                             Err(e) => log::error!("Failed to start pipeline: {e}"),
+                        }
+                    }
+                }
+
+                // Show why Start is disabled when model is not ready.
+                if !model_ready && !self.is_recording {
+                    let choice = &self.current_settings.confirmed_engine;
+                    match self.model_states.get(choice) {
+                        Some(ModelUiState::Downloading {
+                            files_done,
+                            total,
+                            ..
+                        }) => {
+                            ui.colored_label(
+                                egui::Color32::YELLOW,
+                                format!("Downloading model… ({files_done}/{total} files)"),
+                            );
+                        }
+                        Some(ModelUiState::Error(msg)) => {
+                            ui.colored_label(
+                                egui::Color32::RED,
+                                format!("Download failed: {msg}"),
+                            );
+                        }
+                        _ => {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(255, 140, 0),
+                                format!(
+                                    "Model '{}' not downloaded — open Settings to download it.",
+                                    choice
+                                ),
+                            );
                         }
                     }
                 }
@@ -479,12 +719,28 @@ impl eframe::App for BuddyApp {
                     ui.label("Switching model…");
                 }
                 if let Some(choice) = engine_to_swap {
-                    self.start_engine_swap(choice);
+                    self.current_settings.confirmed_engine = choice.clone();
+                    if let Err(e) = settings::save(&self.current_settings) {
+                        log::error!("Failed to save settings: {e}");
+                    }
+                    if self
+                        .model_states
+                        .get(&choice)
+                        .map(|s| s.is_ready())
+                        .unwrap_or(false)
+                    {
+                        self.start_engine_swap(choice);
+                    }
+                    // If not ready, user needs to download from Settings first.
                 }
 
                 ui.separator();
 
-                let settings_label = if self.show_settings { "Hide Settings" } else { "Settings" };
+                let settings_label = if self.show_settings {
+                    "Hide Settings"
+                } else {
+                    "Settings"
+                };
                 if ui.button(settings_label).clicked() {
                     if !self.show_settings && self.running_apps.is_empty() {
                         self.refresh_running_apps();
@@ -499,12 +755,11 @@ impl eframe::App for BuddyApp {
                 ui.heading("Settings");
                 ui.separator();
 
+                // ── System audio apps ──────────────────────────────────────
                 ui.label("System audio apps (takes effect on next Start):");
                 ui.add_space(4.0);
 
                 let mut changed = false;
-
-                // Checkboxes for running apps.
                 for app in &self.running_apps {
                     let bundle_id = &app.bundle_id;
                     let mut checked = self.current_settings.selected_apps.contains(bundle_id);
@@ -518,20 +773,128 @@ impl eframe::App for BuddyApp {
                         changed = true;
                     }
                 }
-
                 if self.running_apps.is_empty() {
                     ui.label("No running GUI apps found.");
                     ui.label("(Build buddy-sck-helper first.)");
                 }
-
                 ui.add_space(4.0);
                 if ui.button("Refresh").clicked() {
                     self.refresh_running_apps();
                 }
-
                 if changed {
                     if let Err(e) = settings::save(&self.current_settings) {
                         log::error!("Failed to save settings: {e}");
+                    }
+                }
+
+                ui.separator();
+
+                // ── Model management ───────────────────────────────────────
+                ui.heading("Models");
+                ui.add_space(4.0);
+
+                let all_choices = [
+                    EngineChoice::WhisperTiny,
+                    EngineChoice::WhisperBase,
+                    EngineChoice::WhisperLargeV3Turbo,
+                    EngineChoice::MoonshineTiny,
+                ];
+
+                let mut to_download: Option<EngineChoice> = None;
+                let mut to_delete: Option<EngineChoice> = None;
+
+                egui::Grid::new("models_grid")
+                    .num_columns(3)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        for choice in &all_choices {
+                            let spec = models::model_spec(choice);
+                            let state = self
+                                .model_states
+                                .get(choice)
+                                .cloned()
+                                .unwrap_or(ModelUiState::NeedsDownload);
+
+                            // Column 1: engine name
+                            ui.label(choice.to_string());
+
+                            // Column 2: status + size
+                            match &state {
+                                ModelUiState::Ready => {
+                                    let size_str = models::cached_size_bytes(choice)
+                                        .map(models::format_bytes)
+                                        .unwrap_or_else(|| spec.size_hint.to_string());
+                                    ui.colored_label(
+                                        egui::Color32::GREEN,
+                                        format!("✓ Ready  {size_str}"),
+                                    );
+                                }
+                                ModelUiState::NeedsDownload => {
+                                    ui.colored_label(
+                                        egui::Color32::GRAY,
+                                        format!("Not downloaded  {}", spec.size_hint),
+                                    );
+                                }
+                                ModelUiState::Downloading {
+                                    files_done,
+                                    total,
+                                    current,
+                                } => {
+                                    let short_name = current
+                                        .rsplit('/')
+                                        .next()
+                                        .unwrap_or(current.as_str());
+                                    ui.colored_label(
+                                        egui::Color32::YELLOW,
+                                        format!(
+                                            "Downloading {files_done}/{total}  {short_name}"
+                                        ),
+                                    );
+                                }
+                                ModelUiState::Error(msg) => {
+                                    ui.colored_label(
+                                        egui::Color32::RED,
+                                        format!("Error: {msg}"),
+                                    );
+                                }
+                            }
+
+                            // Column 3: action button
+                            match &state {
+                                ModelUiState::Ready => {
+                                    if ui.button("Delete").clicked() {
+                                        to_delete = Some(choice.clone());
+                                    }
+                                }
+                                ModelUiState::NeedsDownload | ModelUiState::Error(_) => {
+                                    if ui.button("Download").clicked() {
+                                        to_download = Some(choice.clone());
+                                    }
+                                }
+                                ModelUiState::Downloading { .. } => {
+                                    ui.add_enabled(false, egui::Button::new("Downloading…"));
+                                }
+                            }
+
+                            ui.end_row();
+                        }
+                    });
+
+                if let Some(choice) = to_download {
+                    self.start_download(choice);
+                }
+                if let Some(choice) = to_delete {
+                    if let Err(e) = models::delete(&choice) {
+                        log::error!("Failed to delete model {choice}: {e}");
+                    } else {
+                        self.model_states.insert(choice.clone(), ModelUiState::NeedsDownload);
+                        // Replace the corresponding engine slot with a stub.
+                        if choice == self.current_settings.confirmed_engine {
+                            *self.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
+                        }
+                        if choice == EngineChoice::MoonshineTiny {
+                            *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
+                        }
                     }
                 }
             });
@@ -543,7 +906,11 @@ impl eframe::App for BuddyApp {
                 .stick_to_bottom(self.auto_scroll)
                 .show(ui, |ui| {
                     if self.entries.is_empty() {
-                        ui.label("Press Start and speak into your microphone.");
+                        if !self.confirmed_model_ready() {
+                            ui.label("Download the selected model in Settings to get started.");
+                        } else {
+                            ui.label("Press Start and speak into your microphone.");
+                        }
                     } else {
                         for entry in &self.entries {
                             let dt: DateTime<Local> = entry.timestamp.into();
