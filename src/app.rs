@@ -8,7 +8,7 @@ use crate::engine::{
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
     TranscriptionEngine,
 };
-use crate::settings::{self, RunningApp, Settings};
+use crate::settings::{self, EngineChoice, RunningApp, Settings};
 use crate::transcript::{format_line, upsert_entry, EntryState, SessionFile, Speaker, TranscriptEntry};
 
 pub struct BuddyApp {
@@ -27,6 +27,9 @@ pub struct BuddyApp {
     show_settings: bool,
     // Running apps list for the settings pane (bundle_id, display_name).
     running_apps: Vec<RunningApp>,
+    // Engine hot-swap state.
+    is_switching_engine: bool,
+    swap_done_rx: Option<mpsc::Receiver<()>>,
 }
 
 impl BuddyApp {
@@ -53,22 +56,20 @@ impl BuddyApp {
             })
             .expect("failed to spawn moonshine-loader thread");
 
+        let current_settings = settings::load();
+        let initial_engine_choice = current_settings.confirmed_engine.clone();
+
         let confirmed_slot = Arc::clone(&confirmed_engine);
         std::thread::Builder::new()
             .name("whisper-loader".into())
-            .spawn(move || match resolve_whisper_model("large-v3-turbo") {
-                Ok(path) => match WhisperEngine::load(&path, "large-v3-turbo") {
-                    Ok(real) => {
-                        *confirmed_slot.lock().unwrap() = Box::new(real);
-                        log::info!("Whisper large-v3-turbo model loaded");
-                    }
-                    Err(e) => log::error!("Failed to load Whisper model: {e}"),
-                },
-                Err(e) => log::error!("Failed to resolve Whisper model: {e}"),
+            .spawn(move || match load_engine_for_choice(&initial_engine_choice) {
+                Ok(engine) => {
+                    *confirmed_slot.lock().unwrap() = engine;
+                    log::info!("Confirmed engine loaded: {initial_engine_choice}");
+                }
+                Err(e) => log::error!("Failed to load confirmed engine: {e}"),
             })
             .expect("failed to spawn whisper-loader thread");
-
-        let current_settings = settings::load();
 
         Self {
             pipeline: None,
@@ -84,16 +85,262 @@ impl BuddyApp {
             current_settings,
             show_settings: false,
             running_apps: Vec::new(),
+            is_switching_engine: false,
+            swap_done_rx: None,
         }
     }
 
     fn refresh_running_apps(&mut self) {
         self.running_apps = settings::list_running_apps();
     }
+
+    fn start_engine_swap(&mut self, choice: EngineChoice) {
+        if self.is_switching_engine {
+            return;
+        }
+        self.is_switching_engine = true;
+        self.current_settings.confirmed_engine = choice.clone();
+        if let Err(e) = settings::save(&self.current_settings) {
+            log::error!("Failed to save settings after engine change: {e}");
+        }
+
+        let (done_tx, done_rx) = mpsc::channel();
+        self.swap_done_rx = Some(done_rx);
+
+        let slot = Arc::clone(&self.confirmed_engine);
+        let ctx = self.egui_ctx.clone();
+        std::thread::Builder::new()
+            .name("engine-swap".into())
+            .spawn(move || {
+                match load_engine_for_choice(&choice) {
+                    Ok(new_engine) => {
+                        *slot.lock().unwrap() = new_engine;
+                        log::info!("Confirmed engine swapped to {choice}");
+                    }
+                    Err(e) => log::error!("Engine swap failed: {e}"),
+                }
+                let _ = done_tx.send(());
+                ctx.request_repaint();
+            })
+            .expect("failed to spawn engine-swap thread");
+    }
+}
+
+fn load_engine_for_choice(
+    choice: &EngineChoice,
+) -> anyhow::Result<Box<dyn TranscriptionEngine>> {
+    match choice {
+        EngineChoice::WhisperTiny => {
+            let path = resolve_whisper_model("tiny")?;
+            Ok(Box::new(WhisperEngine::load(&path, "tiny")?))
+        }
+        EngineChoice::WhisperBase => {
+            let path = resolve_whisper_model("base")?;
+            Ok(Box::new(WhisperEngine::load(&path, "base")?))
+        }
+        EngineChoice::WhisperLargeV3Turbo => {
+            let path = resolve_whisper_model("large-v3-turbo")?;
+            Ok(Box::new(WhisperEngine::load(&path, "large-v3-turbo")?))
+        }
+        EngineChoice::MoonshineTiny => {
+            let models = resolve_moonshine_models("tiny")?;
+            Ok(Box::new(MoonshineEngine::load(&models, "moonshine-tiny")?))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::{AudioSource, ChunkPass, UtteranceChunk};
+    use crate::transcript::{EntryState, Speaker, TranscriptEntry};
+    use std::sync::{Arc, Mutex};
+    use uuid::Uuid;
+
+    struct TrackingEngine {
+        id: &'static str,
+    }
+
+    impl TranscriptionEngine for TrackingEngine {
+        fn transcribe(&mut self, _: &[f32], _: u32) -> anyhow::Result<String> {
+            Ok(self.id.to_string())
+        }
+        fn name(&self) -> &str {
+            self.id
+        }
+        fn model_label(&self) -> &str {
+            self.id
+        }
+    }
+
+    fn make_confirmed_chunk() -> UtteranceChunk {
+        UtteranceChunk {
+            utterance_id: Uuid::new_v4(),
+            source: AudioSource::Mic,
+            samples: vec![0.0; 64],
+            pass: ChunkPass::Confirmed,
+        }
+    }
+
+    #[test]
+    fn chunks_after_swap_use_new_engine_zero_lost() {
+        let slot: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
+            Arc::new(Mutex::new(Box::new(TrackingEngine { id: "old" })));
+
+        let (chunk_tx, chunk_rx) = mpsc::channel::<UtteranceChunk>();
+        let (entry_tx, entry_rx) = mpsc::channel::<TranscriptEntry>();
+
+        // Mirror the confirmed worker from pipeline.rs.
+        let slot_worker = Arc::clone(&slot);
+        std::thread::spawn(move || {
+            for chunk in chunk_rx {
+                let text = slot_worker
+                    .lock()
+                    .unwrap()
+                    .transcribe(&chunk.samples, 16_000)
+                    .unwrap();
+                let _ = entry_tx.send(TranscriptEntry {
+                    utterance_id: chunk.utterance_id,
+                    speaker: Speaker::You,
+                    text,
+                    state: EntryState::Confirmed,
+                    timestamp: std::time::SystemTime::now(),
+                });
+            }
+        });
+
+        // First chunk uses old engine.
+        chunk_tx.send(make_confirmed_chunk()).unwrap();
+        let e1 = entry_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(e1.text, "old");
+
+        // Swap engine on background thread (simulates slow load).
+        let slot_swap = Arc::clone(&slot);
+        let (swap_done_tx, swap_done_rx) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            *slot_swap.lock().unwrap() = Box::new(TrackingEngine { id: "new" });
+            let _ = swap_done_tx.send(());
+        });
+        swap_done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // Chunks after swap use new engine; none lost.
+        chunk_tx.send(make_confirmed_chunk()).unwrap();
+        chunk_tx.send(make_confirmed_chunk()).unwrap();
+        let e2 = entry_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        let e3 = entry_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(e2.text, "new");
+        assert_eq!(e3.text, "new");
+    }
+
+    #[test]
+    fn in_flight_chunk_completes_on_old_engine_before_swap() {
+        use std::sync::Barrier;
+
+        let barrier = Arc::new(Barrier::new(2));
+        let barrier_engine = Arc::clone(&barrier);
+
+        struct BlockingEngine {
+            id: &'static str,
+            barrier: Arc<Barrier>,
+        }
+        impl TranscriptionEngine for BlockingEngine {
+            fn transcribe(&mut self, _: &[f32], _: u32) -> anyhow::Result<String> {
+                self.barrier.wait(); // signal that transcribe has started
+                self.barrier.wait(); // wait for test to attempt swap
+                Ok(self.id.to_string())
+            }
+            fn name(&self) -> &str {
+                self.id
+            }
+            fn model_label(&self) -> &str {
+                self.id
+            }
+        }
+
+        let slot: Arc<Mutex<Box<dyn TranscriptionEngine>>> = Arc::new(Mutex::new(Box::new(
+            BlockingEngine {
+                id: "old",
+                barrier: barrier_engine,
+            },
+        )));
+
+        let (chunk_tx, chunk_rx) = mpsc::channel::<UtteranceChunk>();
+        let (entry_tx, entry_rx) = mpsc::channel::<TranscriptEntry>();
+
+        let slot_worker = Arc::clone(&slot);
+        std::thread::spawn(move || {
+            for chunk in chunk_rx {
+                let text = slot_worker
+                    .lock()
+                    .unwrap()
+                    .transcribe(&chunk.samples, 16_000)
+                    .unwrap();
+                let _ = entry_tx.send(TranscriptEntry {
+                    utterance_id: chunk.utterance_id,
+                    speaker: Speaker::You,
+                    text,
+                    state: EntryState::Confirmed,
+                    timestamp: std::time::SystemTime::now(),
+                });
+            }
+        });
+
+        // Start in-flight chunk.
+        chunk_tx.send(make_confirmed_chunk()).unwrap();
+
+        // Wait until transcribe() has started (holding the mutex).
+        barrier.wait();
+
+        // Attempt swap on background thread — it blocks until the mutex is released.
+        let slot_swap = Arc::clone(&slot);
+        let (swap_done_tx, swap_done_rx) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            *slot_swap.lock().unwrap() = Box::new(TrackingEngine { id: "new" });
+            let _ = swap_done_tx.send(());
+        });
+
+        // Unblock the in-flight transcribe.
+        barrier.wait();
+
+        // In-flight result must be from old engine.
+        let e1 = entry_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(e1.text, "old", "in-flight chunk must finish on old engine");
+
+        // Wait for swap to complete.
+        swap_done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // Next chunk uses new engine.
+        chunk_tx.send(make_confirmed_chunk()).unwrap();
+        let e2 = entry_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(e2.text, "new");
+    }
 }
 
 impl eframe::App for BuddyApp {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(rx) = &self.swap_done_rx {
+            if rx.try_recv().is_ok() {
+                self.is_switching_engine = false;
+                self.swap_done_rx = None;
+                ctx.request_repaint();
+            }
+        }
+
         while let Ok(entry) = self.transcript_rx.try_recv() {
             if entry.state == EntryState::Confirmed {
                 if let Some(sf) = &mut self.session_file {
@@ -167,6 +414,37 @@ impl eframe::App for BuddyApp {
                             log::error!("Export failed: {e}");
                         }
                     }
+                }
+
+                ui.separator();
+
+                // Engine dropdown — disabled while a swap is in progress.
+                let switching = self.is_switching_engine;
+                let mut engine_to_swap: Option<EngineChoice> = None;
+                ui.add_enabled_ui(!switching, |ui| {
+                    egui::ComboBox::from_id_salt("confirmed_engine")
+                        .selected_text(self.current_settings.confirmed_engine.to_string())
+                        .show_ui(ui, |ui| {
+                            for choice in [
+                                EngineChoice::WhisperTiny,
+                                EngineChoice::WhisperBase,
+                                EngineChoice::WhisperLargeV3Turbo,
+                                EngineChoice::MoonshineTiny,
+                            ] {
+                                let selected = self.current_settings.confirmed_engine == choice;
+                                if ui.selectable_label(selected, choice.to_string()).clicked()
+                                    && !selected
+                                {
+                                    engine_to_swap = Some(choice);
+                                }
+                            }
+                        });
+                });
+                if switching {
+                    ui.label("Switching model…");
+                }
+                if let Some(choice) = engine_to_swap {
+                    self.start_engine_swap(choice);
                 }
 
                 ui.separator();
