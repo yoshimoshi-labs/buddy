@@ -4,11 +4,12 @@ import TitleBar from './components/TitleBar'
 import Toast from './components/Toast'
 import Transcript from './screens/Transcript'
 import Settings from './screens/Settings'
+import type { RecordingPhase } from './hooks/useTranscript'
 import './App.css'
 
 type Screen = 'transcript' | 'settings' | 'onboarding'
 
-const STATUS_TEXT: Record<string, string> = {
+const STATUS_TEXT: Record<RecordingPhase, string> = {
   idle: 'Ready',
   recording: 'Recording…',
   paused: 'Paused',
@@ -17,7 +18,7 @@ const STATUS_TEXT: Record<string, string> = {
 export default function App() {
   const [screen, setScreen] = useState<Screen>('transcript')
   const [dark, setDark] = useState(false)
-  const [recordingPhase] = useState<'idle' | 'recording' | 'paused'>('idle')
+  const [recordingPhase, setRecordingPhase] = useState<RecordingPhase>('idle')
   const [toast, setToast] = useState<string | null>(null)
 
   // Apply dark theme to document root so tokens.css vars cascade everywhere
@@ -43,7 +44,7 @@ export default function App() {
 
       <div className="app-content">
         {screen === 'transcript' && (
-          <Transcript onToast={showToast} />
+          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} />
         )}
         {screen === 'settings' && (
           <Settings onToast={showToast} />

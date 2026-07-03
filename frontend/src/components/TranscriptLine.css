@@ -1,0 +1,50 @@
+.tl-toolbar {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  padding: 7px 0;
+  animation: budfade 0.18s ease;
+}
+
+.tl-pill {
+  flex: 0 0 60px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 3px 0;
+  border-radius: 6px;
+}
+
+.tl-text {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  transition: opacity 0.1s;
+}
+
+.tl-minimal {
+  padding: 9px 0;
+  animation: budfade 0.18s ease;
+}
+
+.tl-speaker-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.tl-text-minimal {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  transition: opacity 0.1s;
+}
+
+@keyframes budfade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
