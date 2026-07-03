@@ -6,3 +6,5 @@ out.pcm
 
 /target
 
+#Swift
+buddy-sck-helper/.build/

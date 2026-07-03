@@ -84,6 +84,7 @@ impl AudioPipeline {
         ctx: egui::Context,
         preview_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         confirmed_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
+        selected_apps: Vec<String>,
     ) -> anyhow::Result<Self> {
         use super::segmenter::UtteranceSegmenter;
         use super::AudioSource;
@@ -142,7 +143,7 @@ impl AudioPipeline {
 
         // --- System audio path ---
         let (system_capture, system_segmenter_thread, system_stop_tx) =
-            match create_system_path(chunk_tx.clone()) {
+            match create_system_path(chunk_tx.clone(), selected_apps) {
                 Ok(triplet) => {
                     let (cap, thread, tx) = triplet;
                     (Some(cap), Some(thread), Some(tx))
@@ -235,13 +236,14 @@ impl AudioPipeline {
 
 fn create_system_path(
     chunk_tx: mpsc::Sender<super::UtteranceChunk>,
+    apps: Vec<String>,
 ) -> anyhow::Result<(
     SystemCapture,
     std::thread::JoinHandle<()>,
     mpsc::SyncSender<()>,
 )> {
     let (producer, consumer) = create_system_ring_buffer();
-    let capture = SystemCapture::start(producer)?;
+    let capture = SystemCapture::start(producer, &apps)?;
     let (sys_stop_tx, sys_stop_rx) = mpsc::sync_channel::<()>(0);
     let seg_thread = start_system_segmenter(consumer, chunk_tx, sys_stop_rx)?;
     Ok((capture, seg_thread, sys_stop_tx))

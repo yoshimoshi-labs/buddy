@@ -8,6 +8,7 @@ use crate::engine::{
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
     TranscriptionEngine,
 };
+use crate::settings::{self, RunningApp, Settings};
 use crate::transcript::{format_line, upsert_entry, EntryState, SessionFile, Speaker, TranscriptEntry};
 
 pub struct BuddyApp {
@@ -21,6 +22,11 @@ pub struct BuddyApp {
     egui_ctx: egui::Context,
     auto_scroll: bool,
     session_file: Option<SessionFile>,
+    // Settings
+    current_settings: Settings,
+    show_settings: bool,
+    // Running apps list for the settings pane (bundle_id, display_name).
+    running_apps: Vec<RunningApp>,
 }
 
 impl BuddyApp {
@@ -32,7 +38,6 @@ impl BuddyApp {
         let confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
             Arc::new(Mutex::new(Box::new(StubEngine)));
 
-        // Background loader: Moonshine tiny → preview slot
         let preview_slot = Arc::clone(&preview_engine);
         std::thread::Builder::new()
             .name("moonshine-loader".into())
@@ -48,7 +53,6 @@ impl BuddyApp {
             })
             .expect("failed to spawn moonshine-loader thread");
 
-        // Background loader: Whisper large-v3-turbo → confirmed slot
         let confirmed_slot = Arc::clone(&confirmed_engine);
         std::thread::Builder::new()
             .name("whisper-loader".into())
@@ -64,6 +68,8 @@ impl BuddyApp {
             })
             .expect("failed to spawn whisper-loader thread");
 
+        let current_settings = settings::load();
+
         Self {
             pipeline: None,
             transcript_rx: rx,
@@ -75,7 +81,14 @@ impl BuddyApp {
             egui_ctx: cc.egui_ctx.clone(),
             auto_scroll: true,
             session_file: None,
+            current_settings,
+            show_settings: false,
+            running_apps: Vec::new(),
         }
+    }
+
+    fn refresh_running_apps(&mut self) {
+        self.running_apps = settings::list_running_apps();
     }
 }
 
@@ -118,6 +131,7 @@ impl eframe::App for BuddyApp {
                             self.egui_ctx.clone(),
                             Arc::clone(&self.preview_engine),
                             Arc::clone(&self.confirmed_engine),
+                            self.current_settings.selected_apps.clone(),
                         ) {
                             Ok(pipeline) => {
                                 self.pipeline = Some(pipeline);
@@ -154,8 +168,61 @@ impl eframe::App for BuddyApp {
                         }
                     }
                 }
+
+                ui.separator();
+
+                let settings_label = if self.show_settings { "Hide Settings" } else { "Settings" };
+                if ui.button(settings_label).clicked() {
+                    if !self.show_settings && self.running_apps.is_empty() {
+                        self.refresh_running_apps();
+                    }
+                    self.show_settings = !self.show_settings;
+                }
             });
         });
+
+        if self.show_settings {
+            egui::Panel::left("settings_panel").show(ui, |ui| {
+                ui.heading("Settings");
+                ui.separator();
+
+                ui.label("System audio apps (takes effect on next Start):");
+                ui.add_space(4.0);
+
+                let mut changed = false;
+
+                // Checkboxes for running apps.
+                for app in &self.running_apps {
+                    let bundle_id = &app.bundle_id;
+                    let mut checked = self.current_settings.selected_apps.contains(bundle_id);
+                    let label = format!("{} ({})", app.name, bundle_id);
+                    if ui.checkbox(&mut checked, label).changed() {
+                        if checked {
+                            self.current_settings.selected_apps.push(bundle_id.clone());
+                        } else {
+                            self.current_settings.selected_apps.retain(|id| id != bundle_id);
+                        }
+                        changed = true;
+                    }
+                }
+
+                if self.running_apps.is_empty() {
+                    ui.label("No running GUI apps found.");
+                    ui.label("(Build buddy-sck-helper first.)");
+                }
+
+                ui.add_space(4.0);
+                if ui.button("Refresh").clicked() {
+                    self.refresh_running_apps();
+                }
+
+                if changed {
+                    if let Err(e) = settings::save(&self.current_settings) {
+                        log::error!("Failed to save settings: {e}");
+                    }
+                }
+            });
+        }
 
         egui::CentralPanel::default().show(ui, |ui| {
             let scroll_output = egui::ScrollArea::vertical()
@@ -203,13 +270,11 @@ impl eframe::App for BuddyApp {
                     }
                 });
 
-            // Detect if user scrolled up; re-enable auto-scroll when they return to bottom.
             let at_bottom = scroll_output.state.offset.y + scroll_output.inner_rect.height()
                 >= scroll_output.content_size.y - 2.0;
             if at_bottom {
                 self.auto_scroll = true;
-            } else if ui.input(|i| i.smooth_scroll_delta.y != 0.0)
-            {
+            } else if ui.input(|i| i.smooth_scroll_delta.y != 0.0) {
                 self.auto_scroll = false;
             }
         });

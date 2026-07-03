@@ -1,13 +1,32 @@
 import Foundation
+import AppKit
 
 if #unavailable(macOS 13.0) {
     fputs("buddy-sck-helper: requires macOS 13.0 or later\n", stderr)
     exit(1)
 }
 
+// --list mode: print running GUI apps as JSON and exit.
+if CommandLine.arguments.contains("--list") {
+    let apps = NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular }
+        .compactMap { app -> [String: String]? in
+            guard let bundleID = app.bundleIdentifier,
+                  let name = app.localizedName else { return nil }
+            return ["bundle_id": bundleID, "name": name]
+        }
+        .sorted { ($0["name"] ?? "") < ($1["name"] ?? "") }
+    if let data = try? JSONSerialization.data(withJSONObject: apps),
+       let json = String(data: data, encoding: .utf8) {
+        print(json)
+    }
+    exit(0)
+}
+
 let bundleIDs = parseBundleIDs()
 guard !bundleIDs.isEmpty else {
     fputs("Usage: buddy-sck-helper --apps <bundle-id> [bundle-id ...]\n", stderr)
+    fputs("       buddy-sck-helper --list\n", stderr)
     exit(1)
 }
 

@@ -9,9 +9,6 @@ use super::{AudioSource, UtteranceChunk};
 
 const RING_CAPACITY: usize = 160_000; // ≥ 10 s at 16 kHz
 
-// Hardcoded for Phase 2; replaced by settings in Phase 3.
-const HARDCODED_APPS: &[&str] = &["com.google.Chrome", "us.zoom.xos"];
-
 pub type SystemProducer = ringbuf::HeapProd<f32>;
 pub type SystemConsumer = ringbuf::HeapCons<f32>;
 
@@ -39,12 +36,13 @@ pub struct SystemCapture {
 }
 
 impl SystemCapture {
-    pub fn start(producer: SystemProducer) -> anyhow::Result<Self> {
+    pub fn start(producer: SystemProducer, apps: &[String]) -> anyhow::Result<Self> {
+        anyhow::ensure!(!apps.is_empty(), "no apps selected for system audio capture");
         let helper_path = find_helper_binary()?;
 
         let mut child = Command::new(&helper_path)
             .arg("--apps")
-            .args(HARDCODED_APPS)
+            .args(apps)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
