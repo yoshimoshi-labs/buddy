@@ -18,6 +18,7 @@ const STATUS_TEXT: Record<RecordingPhase, string> = {
 export default function App() {
   const [screen, setScreen] = useState<Screen>('transcript')
   const [dark, setDark] = useState(false)
+  const [transcriptVariant, setTranscriptVariant] = useState<'toolbar' | 'minimal'>('toolbar')
   const [recordingPhase, setRecordingPhase] = useState<RecordingPhase>('idle')
   const [toast, setToast] = useState<string | null>(null)
 
@@ -37,14 +38,16 @@ export default function App() {
         statusText={statusText}
         screen={screen === 'onboarding' ? 'transcript' : screen}
         dark={dark}
+        transcriptVariant={transcriptVariant}
         onToggleDark={() => setDark(d => !d)}
+        onToggleVariant={() => setTranscriptVariant(v => v === 'toolbar' ? 'minimal' : 'toolbar')}
         onGoSettings={() => setScreen('settings')}
         onGoTranscript={() => setScreen('transcript')}
       />
 
       <div className="app-content">
         {screen === 'transcript' && (
-          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} />
+          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} />
         )}
         {screen === 'settings' && (
           <Settings onToast={showToast} />

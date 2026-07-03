@@ -6,9 +6,10 @@ import { useTranscript, type RecordingPhase } from '../hooks/useTranscript'
 interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
+  variant?: 'toolbar' | 'minimal'
 }
 
-export default function Transcript({ onToast, onPhaseChange }: Props) {
+export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar' }: Props) {
   const {
     entries,
     phase,
@@ -117,7 +118,7 @@ export default function Transcript({ onToast, onPhaseChange }: Props) {
         {hasLines && (
           <div className="transcript-lines">
             {entries.map(entry => (
-              <TranscriptLine key={entry.utterance_id} entry={entry} variant="toolbar" />
+              <TranscriptLine key={entry.utterance_id} entry={entry} variant={variant} />
             ))}
           </div>
         )}
