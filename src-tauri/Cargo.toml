@@ -19,4 +19,4 @@ env_logger = "0.11"
 rfd = "0.14"
 
 [build-dependencies]
-tauri-build = { version = "2", build = true }
+tauri-build = { version = "2", build = true , features = [] }

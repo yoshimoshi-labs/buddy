@@ -1,18 +1,56 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import './styles/tokens.css'
+import TitleBar from './components/TitleBar'
+import Toast from './components/Toast'
+import Transcript from './screens/Transcript'
+import Settings from './screens/Settings'
+import './App.css'
 
 type Screen = 'transcript' | 'settings' | 'onboarding'
+
+const STATUS_TEXT: Record<string, string> = {
+  idle: 'Ready',
+  recording: 'Recording…',
+  paused: 'Paused',
+}
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('transcript')
   const [dark, setDark] = useState(false)
+  const [recordingPhase] = useState<'idle' | 'recording' | 'paused'>('idle')
+  const [toast, setToast] = useState<string | null>(null)
+
+  // Apply dark theme to document root so tokens.css vars cascade everywhere
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : '')
+  }, [dark])
+
+  const showToast = useCallback((msg: string) => setToast(msg), [])
+  const dismissToast = useCallback(() => setToast(null), [])
+
+  const statusText = STATUS_TEXT[recordingPhase] ?? 'Ready'
 
   return (
-    <div data-theme={dark ? 'dark' : undefined}>
-      <p>screen: {screen}</p>
-      <button onClick={() => setDark(d => !d)}>toggle dark</button>
-      <button onClick={() => setScreen('transcript')}>transcript</button>
-      <button onClick={() => setScreen('settings')}>settings</button>
+    <div className="app" data-theme={dark ? 'dark' : undefined}>
+      <TitleBar
+        statusText={statusText}
+        screen={screen === 'onboarding' ? 'transcript' : screen}
+        dark={dark}
+        onToggleDark={() => setDark(d => !d)}
+        onGoSettings={() => setScreen('settings')}
+        onGoTranscript={() => setScreen('transcript')}
+      />
+
+      <div className="app-content">
+        {screen === 'transcript' && (
+          <Transcript onToast={showToast} />
+        )}
+        {screen === 'settings' && (
+          <Settings onToast={showToast} />
+        )}
+      </div>
+
+      <Toast message={toast} onDismiss={dismissToast} />
     </div>
   )
 }
