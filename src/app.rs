@@ -68,6 +68,10 @@ pub struct BuddyApp {
 
 impl BuddyApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::from_ctx(cc.egui_ctx.clone())
+    }
+
+    pub fn from_ctx(egui_ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel::<TranscriptEntry>();
         let (model_tx, model_rx) = mpsc::channel::<(EngineChoice, DownloadEvent)>();
 
@@ -149,7 +153,7 @@ impl BuddyApp {
             is_recording: false,
             preview_engine,
             confirmed_engine,
-            egui_ctx: cc.egui_ctx.clone(),
+            egui_ctx,
             auto_scroll: true,
             session_file: None,
             current_settings,

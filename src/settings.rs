@@ -30,6 +30,8 @@ impl std::fmt::Display for EngineChoice {
 pub struct Settings {
     pub selected_apps: Vec<String>,
     pub confirmed_engine: EngineChoice,
+    #[serde(default)]
+    pub onboarding_complete: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
                 "us.zoom.xos".to_string(),
             ],
             confirmed_engine: EngineChoice::default(),
+            onboarding_complete: false,
         }
     }
 }
@@ -131,6 +134,7 @@ mod tests {
         let original = Settings {
             selected_apps: vec!["com.example.App".to_string()],
             confirmed_engine: EngineChoice::WhisperBase,
+            onboarding_complete: false,
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
@@ -143,5 +147,26 @@ mod tests {
         let s = Settings::default();
         assert!(!s.selected_apps.is_empty(), "default must include at least one app");
         assert_eq!(s.confirmed_engine, EngineChoice::WhisperLargeV3Turbo);
+        assert!(!s.onboarding_complete, "onboarding must not be complete by default");
+    }
+
+    #[test]
+    fn onboarding_complete_round_trips() {
+        let original = Settings {
+            selected_apps: vec!["com.example.App".to_string()],
+            confirmed_engine: EngineChoice::WhisperTiny,
+            onboarding_complete: true,
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(restored.onboarding_complete);
+    }
+
+    #[test]
+    fn onboarding_complete_defaults_false_when_missing() {
+        // Old config files without the field should default to false.
+        let json = r#"{"selected_apps":[],"confirmed_engine":"WhisperTiny"}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert!(!s.onboarding_complete);
     }
 }
