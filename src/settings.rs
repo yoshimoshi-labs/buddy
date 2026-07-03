@@ -60,7 +60,7 @@ pub fn save(settings: &Settings) -> Result<()> {
 }
 
 /// A running application as reported by buddy-sck-helper --list.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunningApp {
     pub bundle_id: String,
     pub name: String,

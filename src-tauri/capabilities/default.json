@@ -1,0 +1,9 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/schema/desktop-capability.json",
+  "identifier": "default",
+  "description": "Default capability for Buddy — enables IPC commands and event emitting.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

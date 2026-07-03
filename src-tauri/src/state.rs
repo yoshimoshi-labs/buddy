@@ -1,0 +1,160 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use buddy::{
+    audio::{pipeline::AudioPipeline, supervisor::SystemAudioStatus},
+    engine::{whisper::StubEngine, TranscriptionEngine},
+    models::{self, ModelStatus},
+    settings::{EngineChoice, Settings},
+    transcript::{SessionFile, TranscriptEntry},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ModelUiState {
+    Ready,
+    NeedsDownload,
+    Downloading {
+        files_done: usize,
+        total: usize,
+        current: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
+impl ModelUiState {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, ModelUiState::Ready)
+    }
+}
+
+pub struct AppState {
+    pub pipeline: Option<AudioPipeline>,
+    pub preview_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>>,
+    pub confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>>,
+    pub settings: Settings,
+    pub model_states: HashMap<EngineChoice, ModelUiState>,
+    pub is_recording: bool,
+    pub system_status: SystemAudioStatus,
+    pub session_file: Option<SessionFile>,
+    pub entries: Vec<TranscriptEntry>,
+}
+
+// SAFETY: AppState is always accessed through Arc<Mutex<AppState>>. The cpal::Stream
+// inside AudioPipeline carries !Send raw pointers for CoreAudio bookkeeping, but those
+// are never dereferenced across thread boundaries — the Mutex prevents concurrent access.
+unsafe impl Send for AppState {}
+
+impl AppState {
+    pub fn new() -> Self {
+        let settings = buddy::settings::load();
+
+        let preview_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
+            Arc::new(Mutex::new(Box::new(StubEngine)));
+        let confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
+            Arc::new(Mutex::new(Box::new(StubEngine)));
+
+        let all_choices = [
+            EngineChoice::WhisperTiny,
+            EngineChoice::WhisperBase,
+            EngineChoice::WhisperLargeV3Turbo,
+            EngineChoice::MoonshineTiny,
+        ];
+
+        let model_states: HashMap<EngineChoice, ModelUiState> = all_choices
+            .iter()
+            .map(|c| {
+                let state = match models::check_status(c) {
+                    ModelStatus::Ready => ModelUiState::Ready,
+                    ModelStatus::NeedsDownload => ModelUiState::NeedsDownload,
+                };
+                (c.clone(), state)
+            })
+            .collect();
+
+        if model_states
+            .get(&EngineChoice::MoonshineTiny)
+            .map(|s| s.is_ready())
+            .unwrap_or(false)
+        {
+            let slot = Arc::clone(&preview_engine);
+            std::thread::Builder::new()
+                .name("moonshine-loader".into())
+                .spawn(move || {
+                    use buddy::engine::moonshine::{resolve_moonshine_models, MoonshineEngine};
+                    match resolve_moonshine_models("tiny") {
+                        Ok(models) => match MoonshineEngine::load(&models, "moonshine-tiny") {
+                            Ok(engine) => {
+                                *slot.lock().unwrap() = Box::new(engine);
+                                log::info!("Moonshine tiny loaded");
+                            }
+                            Err(e) => log::error!("Failed to load Moonshine: {e}"),
+                        },
+                        Err(e) => log::error!("Failed to resolve Moonshine models: {e}"),
+                    }
+                })
+                .ok();
+        }
+
+        let initial_choice = settings.confirmed_engine.clone();
+        if model_states
+            .get(&initial_choice)
+            .map(|s| s.is_ready())
+            .unwrap_or(false)
+        {
+            let slot = Arc::clone(&confirmed_engine);
+            std::thread::Builder::new()
+                .name("confirmed-loader".into())
+                .spawn(move || match load_engine_for_choice(&initial_choice) {
+                    Ok(engine) => {
+                        *slot.lock().unwrap() = engine;
+                        log::info!("Confirmed engine loaded");
+                    }
+                    Err(e) => log::error!("Failed to load confirmed engine: {e}"),
+                })
+                .ok();
+        }
+
+        Self {
+            pipeline: None,
+            preview_engine,
+            confirmed_engine,
+            settings,
+            model_states,
+            is_recording: false,
+            system_status: SystemAudioStatus::Disabled,
+            session_file: None,
+            entries: Vec::new(),
+        }
+    }
+}
+
+pub fn load_engine_for_choice(
+    choice: &EngineChoice,
+) -> anyhow::Result<Box<dyn TranscriptionEngine>> {
+    use buddy::engine::{
+        moonshine::{resolve_moonshine_models, MoonshineEngine},
+        whisper::{resolve_whisper_model, WhisperEngine},
+    };
+    match choice {
+        EngineChoice::WhisperTiny => {
+            let path = resolve_whisper_model("tiny")?;
+            Ok(Box::new(WhisperEngine::load(&path, "tiny")?))
+        }
+        EngineChoice::WhisperBase => {
+            let path = resolve_whisper_model("base")?;
+            Ok(Box::new(WhisperEngine::load(&path, "base")?))
+        }
+        EngineChoice::WhisperLargeV3Turbo => {
+            let path = resolve_whisper_model("large-v3-turbo")?;
+            Ok(Box::new(WhisperEngine::load(&path, "large-v3-turbo")?))
+        }
+        EngineChoice::MoonshineTiny => {
+            let m = resolve_moonshine_models("tiny")?;
+            Ok(Box::new(MoonshineEngine::load(&m, "moonshine-tiny")?))
+        }
+    }
+}

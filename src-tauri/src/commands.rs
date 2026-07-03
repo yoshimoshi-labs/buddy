@@ -1,0 +1,474 @@
+use std::sync::{mpsc, Arc, Mutex};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
+use buddy::{
+    engine::whisper::StubEngine,
+    models::{self, DownloadEvent},
+    settings::{self, EngineChoice, RunningApp, Settings},
+    transcript::{self, upsert_entry, EntryState, SessionFile, TranscriptEntry},
+};
+
+use crate::state::{load_engine_for_choice, AppState, ModelUiState};
+
+// ─── payload types ───────────────────────────────────────────────────────────
+
+#[derive(Serialize, Clone)]
+pub struct TranscriptEntryPayload {
+    pub utterance_id: String,
+    pub speaker: String,
+    pub text: String,
+    pub state: String,
+    pub timestamp_ms: u64,
+}
+
+impl From<&TranscriptEntry> for TranscriptEntryPayload {
+    fn from(e: &TranscriptEntry) -> Self {
+        use std::time::UNIX_EPOCH;
+        Self {
+            utterance_id: e.utterance_id.to_string(),
+            speaker: e.speaker.to_string(),
+            text: e.text.clone(),
+            state: match e.state {
+                EntryState::Provisional => "provisional".to_string(),
+                EntryState::Confirmed => "confirmed".to_string(),
+            },
+            timestamp_ms: e
+                .timestamp
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct ModelProgressPayload {
+    pub choice: EngineChoice,
+    pub files_done: usize,
+    pub total: usize,
+    pub current_file: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ModelReadyPayload {
+    pub choice: EngineChoice,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ModelErrorPayload {
+    pub choice: EngineChoice,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ModelStateEntry {
+    pub choice: EngineChoice,
+    pub state: ModelUiState,
+    pub size_hint: String,
+}
+
+// ─── commands ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Settings {
+    state.lock().unwrap().settings.clone()
+}
+
+#[tauri::command]
+pub fn save_settings(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    new_settings: Settings,
+) -> Result<(), String> {
+    settings::save(&new_settings).map_err(|e| e.to_string())?;
+    state.lock().unwrap().settings = new_settings;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_running_apps() -> Vec<RunningApp> {
+    settings::list_running_apps()
+}
+
+#[tauri::command]
+pub fn start_recording(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<(), String> {
+    let (preview_engine, confirmed_engine, selected_apps) = {
+        let s = state.lock().unwrap();
+        if s.is_recording {
+            return Err("Already recording".to_string());
+        }
+        (
+            Arc::clone(&s.preview_engine),
+            Arc::clone(&s.confirmed_engine),
+            s.settings.selected_apps.clone(),
+        )
+    };
+
+    let (transcript_tx, transcript_rx) = mpsc::channel::<TranscriptEntry>();
+
+    let (pipeline, status_rx) = buddy::audio::pipeline::AudioPipeline::start(
+        transcript_tx,
+        preview_engine,
+        confirmed_engine,
+        selected_apps,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let session_file = SessionFile::create()
+        .map(|sf| {
+            log::info!("Session file: {}", sf.path().display());
+            sf
+        })
+        .map_err(|e| log::error!("Failed to create session file: {e}"))
+        .ok();
+
+    {
+        let mut s = state.lock().unwrap();
+        s.pipeline = Some(pipeline);
+        s.session_file = session_file;
+        s.is_recording = true;
+    }
+
+    // Transcript listener — runs until pipeline stops and transcript_rx closes
+    let state_t = Arc::clone(&*state);
+    let app_t = app_handle.clone();
+    std::thread::Builder::new()
+        .name("transcript-listener".into())
+        .spawn(move || {
+            for entry in transcript_rx {
+                let payload = TranscriptEntryPayload::from(&entry);
+                app_t.emit("transcript-entry", &payload).ok();
+
+                let mut s = state_t.lock().unwrap();
+                if entry.state == EntryState::Confirmed {
+                    if let Some(sf) = &mut s.session_file {
+                        if let Err(e) = sf.write_confirmed(&entry) {
+                            log::error!("session file write failed: {e}");
+                        }
+                    }
+                }
+                upsert_entry(&mut s.entries, entry);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    // Status listener — runs until pipeline stops and status_rx closes
+    let state_s = Arc::clone(&*state);
+    let app_s = app_handle.clone();
+    std::thread::Builder::new()
+        .name("status-listener".into())
+        .spawn(move || {
+            use buddy::audio::supervisor::SystemAudioStatus;
+            for status in status_rx {
+                let status_str = match &status {
+                    SystemAudioStatus::Running => "running",
+                    SystemAudioStatus::Reconnecting => "reconnecting",
+                    SystemAudioStatus::MicOnly => "mic_only",
+                    SystemAudioStatus::Disabled => "disabled",
+                };
+                app_s.emit("system-audio-status", status_str).ok();
+                state_s.lock().unwrap().system_status = status;
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    let pipeline = {
+        let mut s = state.lock().unwrap();
+        if !s.is_recording {
+            return Err("Not recording".to_string());
+        }
+        s.is_recording = false;
+        s.pipeline.take()
+    };
+
+    // Stop pipeline outside the lock so listener threads can still write entries
+    if let Some(p) = pipeline {
+        p.stop();
+    }
+
+    // Flush any remaining provisional entries and close session file
+    let mut s = state.lock().unwrap();
+    let entries = s.entries.clone();
+    if let Some(sf) = &mut s.session_file {
+        if let Err(e) = sf.flush_provisionals(&entries) {
+            log::error!("session file flush failed: {e}");
+        }
+    }
+    s.session_file = None;
+    s.system_status = buddy::audio::supervisor::SystemAudioStatus::Disabled;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_model_states(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<ModelStateEntry> {
+    let s = state.lock().unwrap();
+    let all_choices = [
+        EngineChoice::WhisperTiny,
+        EngineChoice::WhisperBase,
+        EngineChoice::WhisperLargeV3Turbo,
+        EngineChoice::MoonshineTiny,
+    ];
+    all_choices
+        .iter()
+        .map(|c| {
+            let model_state = s
+                .model_states
+                .get(c)
+                .cloned()
+                .unwrap_or(ModelUiState::NeedsDownload);
+            ModelStateEntry {
+                choice: c.clone(),
+                state: model_state,
+                size_hint: models::model_spec(c).size_hint.to_string(),
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn download_model(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    choice: EngineChoice,
+) -> Result<(), String> {
+    {
+        let s = state.lock().unwrap();
+        if matches!(s.model_states.get(&choice), Some(ModelUiState::Downloading { .. })) {
+            return Ok(());
+        }
+    }
+
+    {
+        let mut s = state.lock().unwrap();
+        s.model_states.insert(
+            choice.clone(),
+            ModelUiState::Downloading {
+                files_done: 0,
+                total: models::model_spec(&choice).files.len(),
+                current: String::new(),
+            },
+        );
+    }
+
+    let state_d = Arc::clone(&*state);
+    let app_d = app_handle.clone();
+    let choice_d = choice.clone();
+
+    std::thread::Builder::new()
+        .name(format!("download-{choice:?}"))
+        .spawn(move || {
+            let (inner_tx, inner_rx) = mpsc::channel::<DownloadEvent>();
+            let choice_dl = choice_d.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = models::download(&choice_dl, &inner_tx) {
+                    let _ = inner_tx.send(DownloadEvent::Error(e.to_string()));
+                }
+            });
+
+            for event in inner_rx {
+                match event {
+                    DownloadEvent::FileStarted { index, total, filename } => {
+                        let payload = ModelProgressPayload {
+                            choice: choice_d.clone(),
+                            files_done: index,
+                            total,
+                            current_file: filename.clone(),
+                        };
+                        app_d.emit("model-progress", &payload).ok();
+                        state_d.lock().unwrap().model_states.insert(
+                            choice_d.clone(),
+                            ModelUiState::Downloading {
+                                files_done: index,
+                                total,
+                                current: filename,
+                            },
+                        );
+                    }
+                    DownloadEvent::FileDone { index } => {
+                        let mut s = state_d.lock().unwrap();
+                        if let Some(ModelUiState::Downloading { total, current, .. }) =
+                            s.model_states.get(&choice_d)
+                        {
+                            let total = *total;
+                            let current = current.clone();
+                            let payload = ModelProgressPayload {
+                                choice: choice_d.clone(),
+                                files_done: index + 1,
+                                total,
+                                current_file: current.clone(),
+                            };
+                            app_d.emit("model-progress", &payload).ok();
+                            s.model_states.insert(
+                                choice_d.clone(),
+                                ModelUiState::Downloading {
+                                    files_done: index + 1,
+                                    total,
+                                    current,
+                                },
+                            );
+                        }
+                    }
+                    DownloadEvent::Done => {
+                        state_d
+                            .lock()
+                            .unwrap()
+                            .model_states
+                            .insert(choice_d.clone(), ModelUiState::Ready);
+                        app_d
+                            .emit("model-ready", ModelReadyPayload { choice: choice_d.clone() })
+                            .ok();
+
+                        // Load engine into its slot after a successful download
+                        let (confirmed_choice, preview_slot, confirmed_slot) = {
+                            let s = state_d.lock().unwrap();
+                            (
+                                s.settings.confirmed_engine.clone(),
+                                Arc::clone(&s.preview_engine),
+                                Arc::clone(&s.confirmed_engine),
+                            )
+                        };
+
+                        if choice_d == EngineChoice::MoonshineTiny {
+                            std::thread::spawn(move || {
+                                use buddy::engine::moonshine::{
+                                    resolve_moonshine_models, MoonshineEngine,
+                                };
+                                match resolve_moonshine_models("tiny") {
+                                    Ok(m) => match MoonshineEngine::load(&m, "moonshine-tiny") {
+                                        Ok(e) => {
+                                            *preview_slot.lock().unwrap() = Box::new(e);
+                                        }
+                                        Err(e) => log::error!("Moonshine load failed: {e}"),
+                                    },
+                                    Err(e) => log::error!("Moonshine resolve failed: {e}"),
+                                }
+                            });
+                        } else if choice_d == confirmed_choice {
+                            std::thread::spawn(move || {
+                                match load_engine_for_choice(&confirmed_choice) {
+                                    Ok(e) => {
+                                        *confirmed_slot.lock().unwrap() = e;
+                                    }
+                                    Err(e) => {
+                                        log::error!("Confirmed engine load failed: {e}");
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    DownloadEvent::Error(msg) => {
+                        log::error!("Download error for {choice_d:?}: {msg}");
+                        state_d.lock().unwrap().model_states.insert(
+                            choice_d.clone(),
+                            ModelUiState::Error { message: msg.clone() },
+                        );
+                        app_d
+                            .emit(
+                                "model-error",
+                                ModelErrorPayload { choice: choice_d.clone(), message: msg },
+                            )
+                            .ok();
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_model(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    choice: EngineChoice,
+) -> Result<(), String> {
+    models::delete(&choice).map_err(|e| e.to_string())?;
+
+    let mut s = state.lock().unwrap();
+    s.model_states.insert(choice.clone(), ModelUiState::NeedsDownload);
+
+    if choice == s.settings.confirmed_engine {
+        *s.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
+    }
+    if choice == EngineChoice::MoonshineTiny {
+        *s.preview_engine.lock().unwrap() = Box::new(StubEngine);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn swap_engine(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    choice: EngineChoice,
+) -> Result<(), String> {
+    let confirmed_slot = {
+        let mut s = state.lock().unwrap();
+        s.settings.confirmed_engine = choice.clone();
+        if let Err(e) = settings::save(&s.settings) {
+            log::error!("Failed to save settings after engine swap: {e}");
+        }
+        Arc::clone(&s.confirmed_engine)
+    };
+
+    let choice_s = choice.clone();
+    std::thread::Builder::new()
+        .name("engine-swap".into())
+        .spawn(move || {
+            match load_engine_for_choice(&choice_s) {
+                Ok(new_engine) => {
+                    *confirmed_slot.lock().unwrap() = new_engine;
+                    log::info!("Confirmed engine swapped to {choice_s:?}");
+                }
+                Err(e) => log::error!("Engine swap failed: {e}"),
+            }
+            app_handle.emit("engine-swap-done", ()).ok();
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_transcript(
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<Option<String>, String> {
+    let text: String = {
+        let s = state.lock().unwrap();
+        s.entries.iter().map(transcript::format_line).collect()
+    };
+
+    if text.is_empty() {
+        return Ok(None);
+    }
+
+    let handle = rfd::AsyncFileDialog::new()
+        .add_filter("Text", &["txt"])
+        .set_file_name("transcript.txt")
+        .save_file()
+        .await;
+
+    match handle {
+        None => Ok(None),
+        Some(fh) => {
+            std::fs::write(fh.path(), text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(Some(fh.path().to_string_lossy().to_string()))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
+    state.lock().unwrap().entries.clear();
+}
