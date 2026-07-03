@@ -8,7 +8,7 @@ use crate::engine::{
     whisper::{resolve_whisper_model, StubEngine, WhisperEngine},
     TranscriptionEngine,
 };
-use crate::transcript::{upsert_entry, EntryState, Speaker, TranscriptEntry};
+use crate::transcript::{format_line, upsert_entry, EntryState, SessionFile, Speaker, TranscriptEntry};
 
 pub struct BuddyApp {
     pipeline: Option<AudioPipeline>,
@@ -20,6 +20,7 @@ pub struct BuddyApp {
     confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>>,
     egui_ctx: egui::Context,
     auto_scroll: bool,
+    session_file: Option<SessionFile>,
 }
 
 impl BuddyApp {
@@ -73,6 +74,7 @@ impl BuddyApp {
             confirmed_engine,
             egui_ctx: cc.egui_ctx.clone(),
             auto_scroll: true,
+            session_file: None,
         }
     }
 }
@@ -80,6 +82,13 @@ impl BuddyApp {
 impl eframe::App for BuddyApp {
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(entry) = self.transcript_rx.try_recv() {
+            if entry.state == EntryState::Confirmed {
+                if let Some(sf) = &mut self.session_file {
+                    if let Err(e) = sf.write_confirmed(&entry) {
+                        log::error!("session file write failed: {e}");
+                    }
+                }
+            }
             upsert_entry(&mut self.entries, entry);
         }
     }
@@ -96,6 +105,12 @@ impl eframe::App for BuddyApp {
                         if let Some(pipeline) = self.pipeline.take() {
                             pipeline.stop();
                         }
+                        if let Some(sf) = &mut self.session_file {
+                            if let Err(e) = sf.flush_provisionals(&self.entries) {
+                                log::error!("session file flush failed: {e}");
+                            }
+                        }
+                        self.session_file = None;
                         self.is_recording = false;
                     } else {
                         match AudioPipeline::start(
@@ -107,6 +122,13 @@ impl eframe::App for BuddyApp {
                             Ok(pipeline) => {
                                 self.pipeline = Some(pipeline);
                                 self.is_recording = true;
+                                match SessionFile::create() {
+                                    Ok(sf) => {
+                                        log::info!("Session file: {}", sf.path().display());
+                                        self.session_file = Some(sf);
+                                    }
+                                    Err(e) => log::error!("Failed to create session file: {e}"),
+                                }
                             }
                             Err(e) => log::error!("Failed to start pipeline: {e}"),
                         }
@@ -115,6 +137,22 @@ impl eframe::App for BuddyApp {
 
                 if self.is_recording {
                     ui.label("● Recording");
+                }
+
+                ui.separator();
+
+                if !self.entries.is_empty() && ui.button("Export").clicked() {
+                    let text: String = self.entries.iter().map(format_line).collect();
+                    ui.ctx().copy_text(text.clone());
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Text", &["txt"])
+                        .set_file_name("transcript.txt")
+                        .save_file()
+                    {
+                        if let Err(e) = std::fs::write(&path, &text) {
+                            log::error!("Export failed: {e}");
+                        }
+                    }
                 }
             });
         });
