@@ -22,6 +22,7 @@ pub fn run() {
             swap_engine,
             export_transcript,
             reset_transcript,
+            open_system_settings,
         ])
         .run(tauri::generate_context!())
         .expect("tauri run failed");

@@ -472,3 +472,17 @@ pub async fn export_transcript(
 pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
     state.lock().unwrap().entries.clear();
 }
+
+#[tauri::command]
+pub fn open_system_settings(section: &str) {
+    let url = match section {
+        "microphone" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        "screen-recording" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+        _ => "x-apple.systempreferences:",
+    };
+    let _ = std::process::Command::new("open").arg(url).spawn();
+}
