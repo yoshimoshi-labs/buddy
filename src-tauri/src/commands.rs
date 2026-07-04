@@ -473,6 +473,39 @@ pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
     state.lock().unwrap().entries.clear();
 }
 
+#[derive(Serialize)]
+pub struct PermissionStatus {
+    pub microphone: bool,
+    pub screen_recording: bool,
+}
+
+#[tauri::command]
+pub fn check_permissions() -> PermissionStatus {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGPreflightScreenCaptureAccess() -> bool;
+        }
+
+        let mic_granted = unsafe {
+            // AVMediaTypeAudio is a static Option<&AVMediaType>; it is always Some on macOS.
+            let media_type = AVMediaTypeAudio.expect("AVMediaTypeAudio is always present");
+            AVCaptureDevice::authorizationStatusForMediaType(media_type)
+                == AVAuthorizationStatus::Authorized
+        };
+        let screen_granted = unsafe { CGPreflightScreenCaptureAccess() };
+
+        PermissionStatus { microphone: mic_granted, screen_recording: screen_granted }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        PermissionStatus { microphone: false, screen_recording: false }
+    }
+}
+
 #[tauri::command]
 pub fn open_system_settings(section: &str) {
     let url = match section {

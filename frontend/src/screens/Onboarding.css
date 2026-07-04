@@ -151,6 +151,40 @@
   border-top: none;
 }
 
+/* Granted icon state */
+.ob-icon--granted {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.ob-icon--granted .ob-mic-body,
+.ob-icon--granted .ob-mic-stand,
+.ob-icon--granted .ob-screen-body,
+.ob-icon--granted .ob-screen-stand,
+.ob-icon--granted .ob-screen-line {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  opacity: 1;
+}
+
+/* Permission status badge */
+.ob-perm-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--subtext);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 20px;
+  padding: 4px 12px;
+  margin-top: -4px;
+}
+
+.ob-perm-badge--granted {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
 /* Check icon (step 5) */
 .ob-icon--check {
   border-color: var(--accent);

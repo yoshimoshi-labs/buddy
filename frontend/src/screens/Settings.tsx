@@ -20,6 +20,11 @@ interface ModelStateEntry {
   size_hint: string
 }
 
+interface PermissionStatus {
+  microphone: boolean
+  screen_recording: boolean
+}
+
 interface SettingsData {
   selected_apps: string[]
   confirmed_engine: EngineChoice
@@ -58,11 +63,13 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
   const [refreshing, setRefreshing] = useState(false)
   const [storageChoice, setStorageChoice] = useState<'documents' | 'icloud' | 'custom'>('documents')
   const [customFolder, setCustomFolder] = useState<string | null>(null)
+  const [perms, setPerms] = useState<PermissionStatus | null>(null)
 
   useEffect(() => {
     invoke<SettingsData>('get_settings').then(setSettings)
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
+    invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -108,7 +115,13 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
   }, [])
 
   function toggleSection(key: keyof typeof expanded) {
-    setExpanded(e => ({ ...e, [key]: !e[key] }))
+    setExpanded(e => {
+      const next = { ...e, [key]: !e[key] }
+      if (key === 'permissions' && next.permissions) {
+        invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+      }
+      return next
+    })
   }
 
   async function handleDownload(choice: EngineChoice) {
@@ -156,7 +169,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
       : [...settings.selected_apps, bundleId]
     const updated = { ...settings, selected_apps: selected }
     try {
-      await invoke('save_settings', { new_settings: updated })
+      await invoke('save_settings', { newSettings: updated })
       setSettings(updated)
     } catch (e) {
       onToast(String(e))
@@ -373,27 +386,33 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
               <div className="perm-row">
                 <div className="perm-info">
                   <span className="perm-name">Microphone Input</span>
-                  <span className="perm-status">Manage in System Settings</span>
+                  <span className="perm-status">
+                    {perms === null ? 'Checking…' : perms.microphone ? 'Granted' : 'Not granted'}
+                  </span>
                 </div>
+                <div className={`perm-dot${perms?.microphone ? ' perm-dot--granted' : perms === null ? ' perm-dot--loading' : ' perm-dot--denied'}`} />
                 <div className="settings-flex-gap" />
                 <button
                   className="sa-btn"
                   onClick={() => handleOpenSystemSettings('microphone')}
                 >
-                  Open System Settings
+                  Open Settings
                 </button>
               </div>
               <div className="perm-row perm-row--divider">
                 <div className="perm-info">
                   <span className="perm-name">Screen Recording</span>
-                  <span className="perm-status">Manage in System Settings</span>
+                  <span className="perm-status">
+                    {perms === null ? 'Checking…' : perms.screen_recording ? 'Granted' : 'Not granted'}
+                  </span>
                 </div>
+                <div className={`perm-dot${perms?.screen_recording ? ' perm-dot--granted' : perms === null ? ' perm-dot--loading' : ' perm-dot--denied'}`} />
                 <div className="settings-flex-gap" />
                 <button
                   className="sa-btn"
                   onClick={() => handleOpenSystemSettings('screen-recording')}
                 >
-                  Open System Settings
+                  Open Settings
                 </button>
               </div>
             </div>

@@ -27,6 +27,11 @@ const MODEL_META: Record<EngineChoice, { name: string; params: string }> = {
 
 const TOTAL_STEPS = 5
 
+interface PermissionStatus {
+  microphone: boolean
+  screen_recording: boolean
+}
+
 interface Props {
   onComplete: () => void
   onToast: (msg: string) => void
@@ -35,12 +40,21 @@ interface Props {
 export default function Onboarding({ onComplete, onToast }: Props) {
   const [step, setStep] = useState(0)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
+  const [perms, setPerms] = useState<PermissionStatus>({ microphone: false, screen_recording: false })
 
   const hasReadyModel = modelStates.some(m => m.state.status === 'ready')
 
   useEffect(() => {
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (step !== 1 && step !== 2) return
+    const check = () => invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+    check()
+    const id = setInterval(check, 2000)
+    return () => clearInterval(id)
+  }, [step])
 
   useEffect(() => {
     const up = listen<{ choice: EngineChoice; files_done: number; total: number; current_file: string }>(
@@ -85,7 +99,7 @@ export default function Onboarding({ onComplete, onToast }: Props) {
   async function handleComplete() {
     try {
       const current = await invoke<Record<string, unknown>>('get_settings')
-      await invoke('save_settings', { new_settings: { ...current, onboarding_complete: true } })
+      await invoke('save_settings', { newSettings: { ...current, onboarding_complete: true } })
     } catch (e) {
       onToast(String(e))
     }
@@ -108,6 +122,7 @@ export default function Onboarding({ onComplete, onToast }: Props) {
           {step === 0 && <StepWelcome onNext={next} />}
           {step === 1 && (
             <StepMic
+              granted={perms.microphone}
               onOpen={() => handleOpenSettings('microphone')}
               onNext={next}
               onBack={back}
@@ -115,6 +130,7 @@ export default function Onboarding({ onComplete, onToast }: Props) {
           )}
           {step === 2 && (
             <StepScreen
+              granted={perms.screen_recording}
               onOpen={() => handleOpenSettings('screen-recording')}
               onNext={next}
               onBack={back}
@@ -158,22 +174,29 @@ function StepWelcome({ onNext }: { onNext: () => void }) {
 }
 
 function StepMic({
-  onOpen, onNext, onBack,
-}: { onOpen: () => void; onNext: () => void; onBack: () => void }) {
+  granted, onOpen, onNext, onBack,
+}: { granted: boolean; onOpen: () => void; onNext: () => void; onBack: () => void }) {
   return (
     <div className="ob-step">
-      <div className="ob-icon ob-icon--mic">
+      <div className={`ob-icon ob-icon--mic${granted ? ' ob-icon--granted' : ''}`}>
         <div className="ob-mic-body" />
         <div className="ob-mic-stand" />
       </div>
       <h2 className="ob-title">Microphone Access</h2>
+      <div className={`ob-perm-badge${granted ? ' ob-perm-badge--granted' : ''}`}>
+        {granted ? '✓ Permission granted' : 'Permission not yet granted'}
+      </div>
       <p className="ob-desc">
-        Buddy needs microphone access to transcribe your voice. Open System Settings, grant permission, then return here.
+        {granted
+          ? 'Buddy can access your microphone. You\'re ready to continue.'
+          : 'Buddy needs microphone access to transcribe your voice. Open System Settings, grant permission, then return here.'}
       </p>
       <div className="ob-actions">
         <button className="ob-btn-secondary" onClick={onBack}>Back</button>
         <div className="ob-spacer" />
-        <button className="ob-btn-secondary" onClick={onOpen}>Open System Settings</button>
+        {!granted && (
+          <button className="ob-btn-secondary" onClick={onOpen}>Open System Settings</button>
+        )}
         <button className="ob-btn-primary" onClick={onNext}>Continue</button>
       </div>
     </div>
@@ -181,11 +204,11 @@ function StepMic({
 }
 
 function StepScreen({
-  onOpen, onNext, onBack,
-}: { onOpen: () => void; onNext: () => void; onBack: () => void }) {
+  granted, onOpen, onNext, onBack,
+}: { granted: boolean; onOpen: () => void; onNext: () => void; onBack: () => void }) {
   return (
     <div className="ob-step">
-      <div className="ob-icon ob-icon--screen">
+      <div className={`ob-icon ob-icon--screen${granted ? ' ob-icon--granted' : ''}`}>
         <div className="ob-screen-body">
           <div className="ob-screen-line" />
           <div className="ob-screen-line" />
@@ -194,13 +217,20 @@ function StepScreen({
         <div className="ob-screen-stand" />
       </div>
       <h2 className="ob-title">Screen Recording</h2>
+      <div className={`ob-perm-badge${granted ? ' ob-perm-badge--granted' : ''}`}>
+        {granted ? '✓ Permission granted' : 'Permission not yet granted'}
+      </div>
       <p className="ob-desc">
-        To capture system audio from other apps, Buddy needs Screen Recording permission. Grant it in System Settings, then return here.
+        {granted
+          ? 'Screen Recording access is enabled. Buddy can capture system audio from other apps.'
+          : 'To capture system audio from other apps, Buddy needs Screen Recording permission. Grant it in System Settings, then return here.'}
       </p>
       <div className="ob-actions">
         <button className="ob-btn-secondary" onClick={onBack}>Back</button>
         <div className="ob-spacer" />
-        <button className="ob-btn-secondary" onClick={onOpen}>Open System Settings</button>
+        {!granted && (
+          <button className="ob-btn-secondary" onClick={onOpen}>Open System Settings</button>
+        )}
         <button className="ob-btn-primary" onClick={onNext}>Continue</button>
       </div>
     </div>

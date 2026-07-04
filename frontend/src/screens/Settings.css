@@ -421,6 +421,32 @@
   color: var(--subtext);
 }
 
+.perm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--field-border);
+}
+
+.perm-dot--granted {
+  background: #34c759;
+}
+
+.perm-dot--denied {
+  background: #ff3b30;
+}
+
+.perm-dot--loading {
+  background: var(--field-border);
+  animation: perm-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes perm-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
 /* ── Storage ────────────────────────────────────────────────────── */
 
 .storage-row {

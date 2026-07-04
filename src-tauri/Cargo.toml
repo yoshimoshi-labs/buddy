@@ -18,5 +18,8 @@ log = "0.4"
 env_logger = "0.11"
 rfd = "0.14"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMediaFormat"] }
+
 [build-dependencies]
 tauri-build = { version = "2", build = true , features = [] }
