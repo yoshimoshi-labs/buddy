@@ -21,9 +21,12 @@
   -webkit-app-region: no-drag;
 }
 
-/* Spacer for native traffic-light buttons (~80px) */
+/* Spacer sized to the Window Controls Overlay area (Tauri titleBarStyle: Overlay).
+   env(titlebar-area-x) gives the exact left edge of the remaining title bar area,
+   falling back to 80px when the overlay geometry isn't available (e.g. dev browser). */
 .titlebar-traffic-spacer {
-  flex: 0 0 80px;
+  flex: 0 0 env(titlebar-area-x, 80px);
+  min-width: 0;
 }
 
 .titlebar-title {
