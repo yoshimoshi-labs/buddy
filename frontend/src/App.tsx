@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import './styles/tokens.css'
 import TitleBar from './components/TitleBar'
 import Toast from './components/Toast'
 import Transcript from './screens/Transcript'
 import Settings from './screens/Settings'
+import Onboarding from './screens/Onboarding'
 import type { RecordingPhase } from './hooks/useTranscript'
 import './App.css'
 
@@ -16,11 +18,17 @@ const STATUS_TEXT: Record<RecordingPhase, string> = {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('transcript')
+  const [screen, setScreen] = useState<Screen | null>(null)
   const [dark, setDark] = useState(false)
   const [transcriptVariant, setTranscriptVariant] = useState<'toolbar' | 'minimal'>('toolbar')
   const [recordingPhase, setRecordingPhase] = useState<RecordingPhase>('idle')
   const [toast, setToast] = useState<string | null>(null)
+
+  useEffect(() => {
+    invoke<{ onboarding_complete: boolean }>('get_settings')
+      .then(s => setScreen(s.onboarding_complete ? 'transcript' : 'onboarding'))
+      .catch(() => setScreen('transcript'))
+  }, [])
 
   // Apply dark theme to document root so tokens.css vars cascade everywhere
   useEffect(() => {
@@ -32,18 +40,22 @@ export default function App() {
 
   const statusText = STATUS_TEXT[recordingPhase] ?? 'Ready'
 
+  if (screen === null) return null
+
   return (
     <div className="app" data-theme={dark ? 'dark' : undefined}>
-      <TitleBar
-        statusText={statusText}
-        screen={screen === 'onboarding' ? 'transcript' : screen}
-        dark={dark}
-        transcriptVariant={transcriptVariant}
-        onToggleDark={() => setDark(d => !d)}
-        onToggleVariant={() => setTranscriptVariant(v => v === 'toolbar' ? 'minimal' : 'toolbar')}
-        onGoSettings={() => setScreen('settings')}
-        onGoTranscript={() => setScreen('transcript')}
-      />
+      {screen !== 'onboarding' && (
+        <TitleBar
+          statusText={statusText}
+          screen={screen}
+          dark={dark}
+          transcriptVariant={transcriptVariant}
+          onToggleDark={() => setDark(d => !d)}
+          onToggleVariant={() => setTranscriptVariant(v => v === 'toolbar' ? 'minimal' : 'toolbar')}
+          onGoSettings={() => setScreen('settings')}
+          onGoTranscript={() => setScreen('transcript')}
+        />
+      )}
 
       <div className="app-content">
         {screen === 'transcript' && (
@@ -51,6 +63,9 @@ export default function App() {
         )}
         {screen === 'settings' && (
           <Settings onToast={showToast} />
+        )}
+        {screen === 'onboarding' && (
+          <Onboarding onToast={showToast} onComplete={() => setScreen('transcript')} />
         )}
       </div>
 

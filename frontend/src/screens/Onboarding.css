@@ -1,0 +1,369 @@
+.onboarding-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sidebar);
+  padding: 20px;
+}
+
+.onboarding-card {
+  width: 100%;
+  max-width: 500px;
+  background: var(--card);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.12);
+  padding: 32px 36px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* ── Progress dots ── */
+
+.onboarding-dots {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+
+.onboarding-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--field-border);
+  transition: background 0.2s, transform 0.2s;
+}
+
+.onboarding-dot.active {
+  background: var(--accent);
+  transform: scale(1.3);
+}
+
+.onboarding-dot.done {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+/* ── Step body ── */
+
+.onboarding-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.ob-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  animation: ob-fade 0.2s ease;
+}
+
+@keyframes ob-fade {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Icons ── */
+
+.ob-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 2px solid var(--field-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+/* Wave icon (step 1) */
+.ob-icon--wave {
+  gap: 4px;
+}
+
+.ob-wave-bar {
+  width: 4px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.ob-wave-bar:nth-child(1) { height: 16px; }
+.ob-wave-bar:nth-child(2) { height: 26px; }
+.ob-wave-bar:nth-child(3) { height: 34px; }
+.ob-wave-bar:nth-child(4) { height: 26px; }
+.ob-wave-bar:nth-child(5) { height: 16px; }
+
+/* Mic icon (step 2) */
+.ob-icon--mic {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ob-mic-body {
+  width: 14px;
+  height: 22px;
+  border-radius: 8px;
+  background: var(--subtext);
+}
+
+.ob-mic-stand {
+  width: 20px;
+  height: 6px;
+  border-radius: 0 0 8px 8px;
+  border: 2px solid var(--subtext);
+  border-top: none;
+}
+
+/* Screen icon (step 3) */
+.ob-icon--screen {
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ob-screen-body {
+  width: 38px;
+  height: 24px;
+  border-radius: 4px;
+  border: 2px solid var(--subtext);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.ob-screen-line {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--subtext);
+  opacity: 0.5;
+}
+
+.ob-screen-stand {
+  width: 10px;
+  height: 6px;
+  border-radius: 0 0 3px 3px;
+  border: 2px solid var(--subtext);
+  border-top: none;
+}
+
+/* Check icon (step 5) */
+.ob-icon--check {
+  border-color: var(--accent);
+}
+
+.ob-check-mark {
+  width: 22px;
+  height: 12px;
+  border-left: 2.5px solid var(--accent);
+  border-bottom: 2.5px solid var(--accent);
+  transform: rotate(-45deg) translate(2px, -2px);
+}
+
+/* ── Typography ── */
+
+.ob-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  text-align: center;
+}
+
+.ob-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--subtext);
+  text-align: center;
+  max-width: 380px;
+}
+
+/* ── Action row ── */
+
+.ob-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.ob-actions--center {
+  justify-content: center;
+}
+
+.ob-spacer {
+  flex: 1;
+}
+
+.ob-btn-primary {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 10px;
+  padding: 10px 20px;
+  cursor: pointer;
+  transition: filter 0.1s;
+  white-space: nowrap;
+}
+
+.ob-btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+.ob-btn-secondary {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--subtext);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+  white-space: nowrap;
+}
+
+.ob-btn-secondary:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ── Model list (step 4) ── */
+
+.ob-model-list {
+  width: 100%;
+  background: var(--card);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.ob-model-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.ob-model-row--divider {
+  border-top: 1px solid var(--border);
+}
+
+.ob-model-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ob-model-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ob-model-meta {
+  font-size: 12px;
+  color: var(--subtext);
+}
+
+.ob-model-error {
+  font-size: 11.5px;
+  color: var(--danger);
+  margin-top: 2px;
+}
+
+.ob-model-ready {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.ob-model-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.ob-action-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ob-action-btn:hover {
+  background: var(--hover);
+}
+
+.ob-action-btn--muted {
+  font-weight: 500;
+  color: var(--subtext);
+  cursor: default;
+}
+
+/* ── Download progress ── */
+
+.ob-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.ob-progress-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--field-border);
+  overflow: hidden;
+}
+
+.ob-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.22s ease;
+}
+
+.ob-progress-track.indeterminate .ob-progress-fill {
+  width: 40% !important;
+  animation: ob-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes ob-progress-slide {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.ob-progress-pct {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--subtext);
+  flex-shrink: 0;
+  min-width: 30px;
+  text-align: right;
+}
