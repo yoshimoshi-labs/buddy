@@ -49,9 +49,7 @@ export default function App() {
           statusText={statusText}
           screen={screen}
           dark={dark}
-          transcriptVariant={transcriptVariant}
           onToggleDark={() => setDark(d => !d)}
-          onToggleVariant={() => setTranscriptVariant(v => v === 'toolbar' ? 'minimal' : 'toolbar')}
           onGoSettings={() => setScreen('settings')}
           onGoTranscript={() => setScreen('transcript')}
         />
@@ -62,7 +60,7 @@ export default function App() {
           <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} />
         )}
         {screen === 'settings' && (
-          <Settings onToast={showToast} />
+          <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} />
         )}
         {screen === 'onboarding' && (
           <Onboarding onToast={showToast} onComplete={() => setScreen('transcript')} />

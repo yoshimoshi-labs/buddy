@@ -40,9 +40,11 @@ const MODEL_META: Record<EngineChoice, { name: string; params: string }> = {
 
 interface Props {
   onToast: (msg: string) => void
+  transcriptVariant: 'toolbar' | 'minimal'
+  onSetVariant: (v: 'toolbar' | 'minimal') => void
 }
 
-export default function Settings({ onToast }: Props) {
+export default function Settings({ onToast, transcriptVariant, onSetVariant }: Props) {
   const [expanded, setExpanded] = useState({
     model: true,
     capture: true,
@@ -193,12 +195,18 @@ export default function Settings({ onToast }: Props) {
     }
   }
 
-  const filteredApps = runningApps.filter(
-    app =>
-      search === '' ||
-      app.name.toLowerCase().includes(search.toLowerCase()) ||
-      app.bundle_id.toLowerCase().includes(search.toLowerCase())
-  )
+  const filteredApps = runningApps
+    .filter(
+      app =>
+        search === '' ||
+        app.name.toLowerCase().includes(search.toLowerCase()) ||
+        app.bundle_id.toLowerCase().includes(search.toLowerCase())
+    )
+    .sort((a, b) => {
+      const aChecked = settings?.selected_apps.includes(a.bundle_id) ? 0 : 1
+      const bChecked = settings?.selected_apps.includes(b.bundle_id) ? 0 : 1
+      return aChecked - bChecked
+    })
 
   const activeModelEntry = modelStates.find(m => m.choice === settings?.confirmed_engine)
   const activeModelName = activeModelEntry ? MODEL_META[activeModelEntry.choice]?.name : '—'
@@ -390,6 +398,25 @@ export default function Settings({ onToast }: Props) {
               </div>
             </div>
           )}
+        </section>
+
+        {/* ── Appearance ──────────────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" style={{ cursor: 'default' }}>
+            <span className="settings-section-label">Appearance</span>
+          </div>
+          <div className="settings-card storage-row">
+            <span className="storage-label">Transcript layout</span>
+            <div className="settings-flex-gap" />
+            <select
+              className="storage-select"
+              value={transcriptVariant}
+              onChange={e => onSetVariant(e.target.value as 'toolbar' | 'minimal')}
+            >
+              <option value="toolbar">Toolbar</option>
+              <option value="minimal">Minimal</option>
+            </select>
+          </div>
         </section>
 
         {/* ── Transcript Storage ───────────────────────────────────── */}
