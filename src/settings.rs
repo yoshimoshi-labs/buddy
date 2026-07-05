@@ -49,6 +49,12 @@ pub struct Settings {
     pub custom_whisper: Option<CustomWhisperConfig>,
     #[serde(default)]
     pub anthropic_api_key: Option<String>,
+    #[serde(default = "default_plugin_render")]
+    pub plugin_render: String,
+}
+
+fn default_plugin_render() -> String {
+    "inline".to_string()
 }
 
 impl Default for Settings {
@@ -62,6 +68,7 @@ impl Default for Settings {
             onboarding_complete: false,
             custom_whisper: None,
             anthropic_api_key: None,
+            plugin_render: default_plugin_render(),
         }
     }
 }
@@ -153,8 +160,7 @@ mod tests {
         let original = Settings {
             selected_apps: vec!["com.example.App".to_string()],
             confirmed_engine: EngineChoice::WhisperBase,
-            onboarding_complete: false,
-            custom_whisper: None,
+            ..Default::default()
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
@@ -168,19 +174,25 @@ mod tests {
         assert!(!s.selected_apps.is_empty(), "default must include at least one app");
         assert_eq!(s.confirmed_engine, EngineChoice::WhisperLargeV3Turbo);
         assert!(!s.onboarding_complete, "onboarding must not be complete by default");
+        assert_eq!(s.plugin_render, "inline");
     }
 
     #[test]
     fn onboarding_complete_round_trips() {
         let original = Settings {
-            selected_apps: vec!["com.example.App".to_string()],
-            confirmed_engine: EngineChoice::WhisperTiny,
             onboarding_complete: true,
-            custom_whisper: None,
+            ..Default::default()
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(restored.onboarding_complete);
+    }
+
+    #[test]
+    fn plugin_render_defaults_to_inline_when_missing() {
+        let json = r#"{"selected_apps":[],"confirmed_engine":"WhisperTiny","onboarding_complete":false}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.plugin_render, "inline");
     }
 
     #[test]

@@ -30,6 +30,16 @@ interface SettingsData {
   confirmed_engine: EngineChoice
   onboarding_complete: boolean
   custom_whisper?: { repo: string; file: string; label: string; params?: string; size_hint?: string }
+  anthropic_api_key?: string | null
+  plugin_render: string
+}
+
+interface PluginConfig {
+  id: string
+  name: string
+  provider: string
+  model: string
+  template: string
 }
 
 interface RunningApp {
@@ -57,6 +67,8 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
     capture: true,
     permissions: true,
     storage: true,
+    ai: true,
+    plugins: true,
   })
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
@@ -73,12 +85,19 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
   const [customParams, setCustomParams] = useState('')
   const [customSizeHint, setCustomSizeHint] = useState('')
   const [customSaving, setCustomSaving] = useState(false)
+  const [apiKey, setApiKey] = useState('')
+  const [apiKeySaving, setApiKeySaving] = useState(false)
+  const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
-    invoke<SettingsData>('get_settings').then(setSettings)
+    invoke<SettingsData>('get_settings').then(s => {
+      setSettings(s)
+      setApiKey(s.anthropic_api_key ?? '')
+    })
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
     invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+    invoke<PluginConfig[]>('get_plugins').then(setPluginsList).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -238,6 +257,32 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
       onToast(String(e))
     } finally {
       setRefreshing(false)
+    }
+  }
+
+  async function handleSaveApiKey() {
+    if (!settings) return
+    setApiKeySaving(true)
+    try {
+      const updated = { ...settings, anthropic_api_key: apiKey.trim() || null }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+      onToast('API key saved.')
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setApiKeySaving(false)
+    }
+  }
+
+  async function handleSetPluginRender(value: string) {
+    if (!settings) return
+    try {
+      const updated = { ...settings, plugin_render: value }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+    } catch (e) {
+      onToast(String(e))
     }
   }
 
@@ -648,6 +693,102 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
               </div>
               <p className="storage-hint">
                 Transcripts are saved locally as .txt with speaker labels. Nothing leaves your Mac.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* ── AI / LLM ────────────────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" onClick={() => toggleSection('ai')}>
+            <span className="settings-section-label">AI / LLM</span>
+            <div className="settings-flex-gap" />
+            <span className={`settings-chevron${expanded.ai ? ' open' : ''}`}>▶</span>
+          </div>
+          {expanded.ai && (
+            <div className="anim">
+              <div className="settings-card">
+                <div className="ai-row">
+                  <div className="ai-row-info">
+                    <span className="ai-row-label">Anthropic API Key</span>
+                    <span className="ai-row-sub">Used by all Anthropic-powered plugins</span>
+                  </div>
+                  <input
+                    className="ai-key-input"
+                    type="password"
+                    placeholder="sk-ant-…"
+                    value={apiKey}
+                    onChange={e => setApiKey(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleSaveApiKey()}
+                  />
+                  <button className="sa-btn" onClick={handleSaveApiKey} disabled={apiKeySaving}>
+                    {apiKeySaving ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+                <div className="ai-row ai-row--divider">
+                  <div className="ai-row-info">
+                    <span className="ai-row-label">Response display</span>
+                    <span className="ai-row-sub">Where LLM responses appear</span>
+                  </div>
+                  <div className="ai-segment">
+                    <button
+                      className={`ai-segment-btn${settings?.plugin_render === 'inline' ? ' active' : ''}`}
+                      onClick={() => handleSetPluginRender('inline')}
+                    >
+                      Inline
+                    </button>
+                    <button
+                      className={`ai-segment-btn${settings?.plugin_render === 'panel' ? ' active' : ''}`}
+                      onClick={() => handleSetPluginRender('panel')}
+                    >
+                      Side panel
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p className="storage-hint">
+                Responses are saved beside each transcript in a sidecar file (e.g. <code>meeting.llm.json</code>) and never modify the original .txt.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* ── Plugins ─────────────────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" onClick={() => toggleSection('plugins')}>
+            <span className="settings-section-label">Plugins</span>
+            <span className="settings-section-summary">{pluginsList.length > 0 ? `${pluginsList.length} plugin${pluginsList.length > 1 ? 's' : ''}` : 'None'}</span>
+            <div className="settings-flex-gap" />
+            <span className={`settings-chevron${expanded.plugins ? ' open' : ''}`}>▶</span>
+          </div>
+          {expanded.plugins && (
+            <div className="anim">
+              <div className="settings-card">
+                {pluginsList.length === 0 ? (
+                  <div className="plugin-empty">
+                    No plugins configured. Edit <code>~/.config/buddy/plugins.json</code> to add plugins.
+                  </div>
+                ) : (
+                  pluginsList.map((plugin, i) => (
+                    <div key={plugin.id} className={`plugin-row${i > 0 ? ' plugin-row--divider' : ''}`}>
+                      <div className="plugin-info">
+                        <div className="plugin-name-row">
+                          <span className="plugin-name">{plugin.name}</span>
+                          <span className="plugin-provider-badge">{plugin.provider}</span>
+                        </div>
+                        <span className="plugin-model">{plugin.model}</span>
+                      </div>
+                      <div className="plugin-toggle active" title="Active" />
+                    </div>
+                  ))
+                )}
+                <div className="plugin-row plugin-row--divider plugin-row--dimmed">
+                  <span className="plugin-add-label">Add plugin…</span>
+                  <span className="plugin-add-hint">Edit plugins.json</span>
+                </div>
+              </div>
+              <p className="storage-hint">
+                Requires an Anthropic API key — set it above.
               </p>
             </div>
           )}
