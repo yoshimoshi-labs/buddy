@@ -1,15 +1,19 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import './Transcript.css'
 import TranscriptLine from '../components/TranscriptLine'
 import { useTranscript, type RecordingPhase } from '../hooks/useTranscript'
+import type { LineSelection, PluginConfig } from '../plugins/types'
 
 interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
   variant?: 'toolbar' | 'minimal'
+  plugins?: PluginConfig[]
+  onRunPlugin?: (pluginId: string, selection: LineSelection) => void
+  onRunCustom?: (prompt: string, selection: LineSelection) => void
 }
 
-export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar' }: Props) {
+export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar', plugins = [], onRunPlugin, onRunCustom }: Props) {
   const {
     entries,
     phase,
@@ -23,6 +27,22 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
   } = useTranscript(onPhaseChange)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState<LineSelection | null>(null)
+
+  const handleLineClick = useCallback((index: number, extend: boolean) => {
+    setSelection(prev => {
+      if (!prev || !extend) return { start: index, end: index }
+      return { start: Math.min(prev.start, index), end: Math.max(prev.end, index) }
+    })
+  }, [])
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setSelection(null)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
 
   const hasLines = entries.length > 0
   const isLive = phase === 'recording'
@@ -116,10 +136,33 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
         )}
 
         {hasLines && (
-          <div className="transcript-lines">
-            {entries.map(entry => (
-              <TranscriptLine key={entry.utterance_id} entry={entry} variant={variant} />
-            ))}
+          <div
+            className="transcript-lines"
+            onClick={e => {
+              if ((e.target as HTMLElement).closest('.tl-toolbar, .tl-minimal') === null &&
+                  (e.target as HTMLElement).closest('.fab-bar') === null) {
+                setSelection(null)
+              }
+            }}
+          >
+            {entries.map((entry, idx) => {
+              const isSelected = selection !== null && idx >= selection.start && idx <= selection.end
+              const showActionBar = selection !== null && idx === selection.start
+              return (
+                <TranscriptLine
+                  key={entry.utterance_id}
+                  entry={entry}
+                  variant={variant}
+                  index={idx}
+                  isSelected={isSelected}
+                  showActionBar={showActionBar}
+                  plugins={plugins}
+                  onLineClick={handleLineClick}
+                  onRunPlugin={onRunPlugin ? (id) => onRunPlugin(id, selection!) : undefined}
+                  onRunCustom={onRunCustom ? (p) => onRunCustom(p, selection!) : undefined}
+                />
+              )
+            })}
           </div>
         )}
       </div>
