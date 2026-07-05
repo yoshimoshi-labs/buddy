@@ -1,6 +1,7 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import './Transcript.css'
 import TranscriptLine from '../components/TranscriptLine'
+import ResponseSidePanel from '../components/ResponseSidePanel'
 import { useTranscript, type RecordingPhase } from '../hooks/useTranscript'
 import { usePlugins } from '../hooks/usePlugins'
 
@@ -23,7 +24,14 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     exportTranscript,
   } = useTranscript(onPhaseChange)
 
-  const { selection, setSelection, plugins, invokePlugin } = usePlugins()
+  const { selection, setSelection, threads, plugins, pluginRender, invokePlugin, rerunThread, dismissThread } = usePlugins()
+  const [panelOpen, setPanelOpen] = useState(false)
+
+  useEffect(() => {
+    if (pluginRender === 'panel' && threads.some(t => t.visible)) {
+      setPanelOpen(true)
+    }
+  }, [threads, pluginRender])
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -146,6 +154,9 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
             {entries.map((entry, idx) => {
               const isSelected = selection !== null && idx >= selection.start && idx <= selection.end
               const showActionBar = selection !== null && idx === selection.start
+              const lineThreads = pluginRender === 'inline'
+                ? threads.filter(t => t.visible && t.anchor === idx)
+                : []
               return (
                 <TranscriptLine
                   key={entry.utterance_id}
@@ -155,9 +166,12 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
                   isSelected={isSelected}
                   showActionBar={showActionBar}
                   plugins={plugins}
+                  threads={lineThreads}
                   onLineClick={handleLineClick}
                   onRunPlugin={(id) => invokePlugin(id)}
                   onRunCustom={(p) => invokePlugin('custom', p)}
+                  onRerunThread={rerunThread}
+                  onDismissThread={dismissThread}
                 />
               )
             })}
@@ -165,11 +179,28 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
         )}
       </div>
 
+      {pluginRender === 'panel' && panelOpen && (
+        <ResponseSidePanel
+          threads={threads}
+          onRerun={rerunThread}
+          onDismiss={dismissThread}
+          onClose={() => setPanelOpen(false)}
+        />
+      )}
+
       {showFooter && (
         <div className="transcript-footer">
           <span className="transcript-status-dot" style={{ background: statusDotColor }} />
           <span>{statusText}</span>
           <div style={{ flex: 1 }} />
+          {pluginRender === 'panel' && threads.some(t => t.visible) && (
+            <button
+              className="transcript-responses-pill"
+              onClick={() => setPanelOpen(p => !p)}
+            >
+              Responses ({threads.filter(t => t.visible).length})
+            </button>
+          )}
           <span>{wordCount} words</span>
         </div>
       )}

@@ -8,9 +8,13 @@ export function usePlugins() {
   const [selection, setSelection] = useState<LineSelection | null>(null)
   const [threads, setThreads] = useState<ActiveThread[]>([])
   const [plugins, setPlugins] = useState<PluginConfig[]>([])
+  const [pluginRender, setPluginRender] = useState<'inline' | 'panel'>('inline')
 
   useEffect(() => {
     invoke<PluginConfig[]>('get_plugins').then(setPlugins).catch(() => {})
+    invoke<{ plugin_render: string }>('get_settings')
+      .then(s => setPluginRender(s.plugin_render === 'panel' ? 'panel' : 'inline'))
+      .catch(() => {})
   }, [])
 
   const intervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
@@ -74,5 +78,5 @@ export function usePlugins() {
     setThreads(prev => prev.map(t => t.id === threadId ? { ...t, visible: false } : t))
   }
 
-  return { selection, setSelection, threads, plugins, invokePlugin, rerunThread, dismissThread }
+  return { selection, setSelection, threads, plugins, pluginRender, invokePlugin, rerunThread, dismissThread }
 }

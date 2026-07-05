@@ -1,0 +1,123 @@
+.llm-card {
+  margin: 4px 0 10px 0;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--accent) 5%, var(--card));
+  padding: 10px 12px;
+  animation: llm-fade 0.18s ease;
+}
+
+@keyframes llm-fade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.llm-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.llm-card-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.llm-card-plugin {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.llm-card-range {
+  font-size: 11px;
+  color: var(--subtext);
+}
+
+.llm-card-provider {
+  font-size: 11px;
+  color: var(--subtext);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.llm-card-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: llm-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes llm-spin {
+  to { transform: rotate(360deg); }
+}
+
+.llm-card-btn {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  background: transparent;
+  border: none;
+  color: var(--subtext);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  transition: background 0.1s, color 0.1s;
+}
+
+.llm-card-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.llm-card-prompt {
+  font-size: 12px;
+  color: var(--subtext);
+  font-style: italic;
+  margin: 0 0 6px 0;
+}
+
+.llm-card-body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.llm-card-line {
+  margin-bottom: 2px;
+}
+
+.llm-card-line--bullet {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.llm-card-bullet {
+  color: var(--accent);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.llm-card-cursor {
+  display: inline-block;
+  color: var(--accent);
+  font-weight: 700;
+  margin-left: 1px;
+  animation: llm-blink 0.8s step-end infinite;
+}
+
+@keyframes llm-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}

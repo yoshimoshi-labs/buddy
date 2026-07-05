@@ -1,7 +1,8 @@
 import './TranscriptLine.css'
 import type { TranscriptEntry } from '../hooks/useTranscript'
-import type { PluginConfig } from '../plugins/types'
+import type { ActiveThread, PluginConfig } from '../plugins/types'
 import FloatingActionBar from './FloatingActionBar'
+import LLMThreadCard from './LLMThreadCard'
 
 interface Props {
   entry: TranscriptEntry
@@ -10,9 +11,12 @@ interface Props {
   isSelected?: boolean
   showActionBar?: boolean
   plugins?: PluginConfig[]
+  threads?: ActiveThread[]
   onLineClick?: (index: number, extend: boolean) => void
   onRunPlugin?: (pluginId: string) => void
   onRunCustom?: (prompt: string) => void
+  onRerunThread?: (id: string) => void
+  onDismissThread?: (id: string) => void
 }
 
 const SPEAKER_COLORS: Record<string, string> = {
@@ -31,9 +35,12 @@ export default function TranscriptLine({
   isSelected = false,
   showActionBar = false,
   plugins = [],
+  threads = [],
   onLineClick,
   onRunPlugin,
   onRunCustom,
+  onRerunThread,
+  onDismissThread,
 }: Props) {
   const color = speakerColor(entry.speaker)
   const isProvisional = entry.state === 'provisional'
@@ -45,6 +52,15 @@ export default function TranscriptLine({
   function handleClick(e: React.MouseEvent) {
     onLineClick?.(index, e.shiftKey)
   }
+
+  const threadCards = threads.map(t => (
+    <LLMThreadCard
+      key={t.id}
+      thread={t}
+      onRerun={onRerunThread ?? (() => {})}
+      onDismiss={onDismissThread ?? (() => {})}
+    />
+  ))
 
   if (variant === 'toolbar') {
     return (
@@ -69,6 +85,7 @@ export default function TranscriptLine({
           </span>
           <span className="tl-text" style={textStyle}>{entry.text}</span>
         </div>
+        {threadCards}
       </div>
     )
   }
@@ -90,6 +107,7 @@ export default function TranscriptLine({
         <div className="tl-speaker-label" style={{ color }}>{entry.speaker}</div>
         <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
       </div>
+      {threadCards}
     </div>
   )
 }
