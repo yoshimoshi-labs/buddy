@@ -27,6 +27,10 @@ pub fn run() {
             reset_transcript,
             open_system_settings,
             check_permissions,
+            get_plugins,
+            invoke_plugin,
+            rerun_plugin,
+            get_sidecar_threads,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash

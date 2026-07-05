@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, State};
 use buddy::{
     engine::whisper::StubEngine,
     models::{self, DownloadEvent},
+    plugins::{LineSelection, LLMThread, PluginConfig, ProviderFactory, Sidecar},
     settings::{self, CustomWhisperConfig, EngineChoice, RunningApp, Settings},
     transcript::{self, upsert_entry, EntryState, SessionFile, TranscriptEntry},
 };
@@ -126,10 +127,17 @@ pub fn start_recording(
         .map_err(|e| log::error!("Failed to create session file: {e}"))
         .ok();
 
+    let sidecar = session_file.as_ref().and_then(|sf| {
+        Sidecar::open_or_create(sf.path())
+            .map_err(|e| log::error!("Failed to open sidecar: {e}"))
+            .ok()
+    });
+
     {
         let mut s = state.lock().unwrap();
         s.pipeline = Some(pipeline);
         s.session_file = session_file;
+        s.sidecar = sidecar;
         s.is_recording = true;
     }
 
@@ -619,4 +627,156 @@ pub fn open_system_settings(section: &str) {
         _ => "x-apple.systempreferences:",
     };
     let _ = std::process::Command::new("open").arg(url).spawn();
+}
+
+// ─── plugin commands ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_plugins(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<PluginConfig> {
+    state.lock().unwrap().plugins.clone()
+}
+
+#[tauri::command]
+pub async fn invoke_plugin(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    plugin_id: String,
+    selection: LineSelection,
+    custom_prompt: Option<String>,
+) -> Result<LLMThread, String> {
+    let state_arc = Arc::clone(&*state);
+    drop(state);
+
+    let (prompt, model, provider_name, plugin_name) = {
+        let s = state_arc.lock().unwrap();
+
+        if plugin_id == "custom" {
+            let custom = custom_prompt.ok_or("custom_prompt is required for plugin_id=\"custom\"")?;
+            let (provider_name, model) = s
+                .plugins
+                .first()
+                .map(|p| (p.provider.clone(), p.model.clone()))
+                .unwrap_or_else(|| ("anthropic".to_string(), "claude-sonnet-4-6".to_string()));
+            (custom, model, provider_name, "Custom".to_string())
+        } else {
+            let plugin = s
+                .plugins
+                .iter()
+                .find(|p| p.id == plugin_id)
+                .ok_or_else(|| format!("Plugin not found: {plugin_id}"))?
+                .clone();
+
+            let start = selection.start.min(s.entries.len().saturating_sub(1));
+            let end = selection.end.min(s.entries.len().saturating_sub(1));
+            let selection_text: String =
+                s.entries[start..=end].iter().map(transcript::format_line).collect();
+
+            let prompt = plugin.template.replace("{{selection}}", &selection_text);
+            (prompt, plugin.model.clone(), plugin.provider.clone(), plugin.name.clone())
+        }
+    };
+
+    let prompt_clone = prompt.clone();
+    let model_clone = model.clone();
+    let provider_clone = provider_name.clone();
+
+    let response = tokio::task::spawn_blocking(move || {
+        ProviderFactory::get(&provider_clone)
+            .map_err(|e| e.to_string())?
+            .complete(&prompt_clone, &model_clone)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let thread = LLMThread {
+        id: uuid::Uuid::new_v4().to_string(),
+        plugin_id,
+        plugin_name,
+        anchor: selection.end,
+        selection,
+        prompt,
+        response,
+        model,
+        timestamp_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    };
+
+    {
+        let mut s = state_arc.lock().unwrap();
+        if let Some(ref mut sidecar) = s.sidecar {
+            if let Err(e) = sidecar.append(thread.clone()) {
+                log::error!("Failed to append thread to sidecar: {e}");
+            }
+        }
+    }
+
+    Ok(thread)
+}
+
+#[tauri::command]
+pub async fn rerun_plugin(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    thread_id: String,
+) -> Result<LLMThread, String> {
+    let state_arc = Arc::clone(&*state);
+    drop(state);
+
+    let (prompt, model, provider_name, mut thread) = {
+        let s = state_arc.lock().unwrap();
+        let thread = s
+            .sidecar
+            .as_ref()
+            .and_then(|sc| sc.threads().iter().find(|t| t.id == thread_id).cloned())
+            .ok_or_else(|| format!("Thread not found: {thread_id}"))?;
+
+        let plugin = s.plugins.iter().find(|p| p.id == thread.plugin_id).cloned();
+        let provider_name = plugin
+            .map(|p| p.provider)
+            .unwrap_or_else(|| "anthropic".to_string());
+
+        (thread.prompt.clone(), thread.model.clone(), provider_name, thread)
+    };
+
+    let prompt_clone = prompt.clone();
+    let model_clone = model.clone();
+    let provider_clone = provider_name.clone();
+
+    let response = tokio::task::spawn_blocking(move || {
+        ProviderFactory::get(&provider_clone)
+            .map_err(|e| e.to_string())?
+            .complete(&prompt_clone, &model_clone)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    thread.response = response;
+    thread.timestamp_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    {
+        let mut s = state_arc.lock().unwrap();
+        if let Some(ref mut sidecar) = s.sidecar {
+            if let Err(e) = sidecar.replace(thread.clone()) {
+                log::error!("Failed to replace thread in sidecar: {e}");
+            }
+        }
+    }
+
+    Ok(thread)
+}
+
+#[tauri::command]
+pub fn get_sidecar_threads(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<LLMThread> {
+    state
+        .lock()
+        .unwrap()
+        .sidecar
+        .as_ref()
+        .map(|sc| sc.threads().to_vec())
+        .unwrap_or_default()
 }

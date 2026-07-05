@@ -5,6 +5,7 @@ use buddy::{
     audio::{pipeline::AudioPipeline, supervisor::SystemAudioStatus},
     engine::{whisper::StubEngine, TranscriptionEngine},
     models::{self, ModelStatus},
+    plugins::{load_plugins, PluginConfig, Sidecar},
     settings::{EngineChoice, Settings},
     transcript::{SessionFile, TranscriptEntry},
 };
@@ -41,6 +42,8 @@ pub struct AppState {
     pub system_status: SystemAudioStatus,
     pub session_file: Option<SessionFile>,
     pub entries: Vec<TranscriptEntry>,
+    pub plugins: Vec<PluginConfig>,
+    pub sidecar: Option<Sidecar>,
 }
 
 // SAFETY: AppState is always accessed through Arc<Mutex<AppState>>. The cpal::Stream
@@ -127,6 +130,8 @@ impl AppState {
                 .ok();
         }
 
+        let plugins = load_plugins();
+
         Self {
             pipeline: None,
             preview_engine,
@@ -137,6 +142,8 @@ impl AppState {
             system_status: SystemAudioStatus::Disabled,
             session_file: None,
             entries: Vec::new(),
+            plugins,
+            sidecar: None,
         }
     }
 }

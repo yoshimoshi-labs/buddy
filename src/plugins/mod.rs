@@ -2,8 +2,28 @@ mod anthropic;
 mod openai;
 pub mod config;
 pub mod provider;
+pub mod sidecar;
 
 pub use config::{load_plugins, plugins_file_path, PluginConfig, PluginsFile};
+pub use sidecar::{LLMThread, Sidecar};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LineSelection {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl LineSelection {
+    pub fn single(idx: usize) -> Self {
+        Self { start: idx, end: idx }
+    }
+
+    pub fn all(len: usize) -> Self {
+        Self { start: 0, end: len.saturating_sub(1) }
+    }
+}
 
 use anthropic::AnthropicProvider;
 use openai::OpenAIProvider;
