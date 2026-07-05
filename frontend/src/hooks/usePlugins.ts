@@ -10,11 +10,18 @@ export function usePlugins() {
   const [plugins, setPlugins] = useState<PluginConfig[]>([])
   const [pluginRender, setPluginRender] = useState<'inline' | 'panel'>('inline')
 
-  useEffect(() => {
+  const fetchPlugins = () => {
     invoke<PluginConfig[]>('get_plugins').then(setPlugins).catch(() => {})
+  }
+
+  useEffect(() => {
+    fetchPlugins()
     invoke<{ plugin_render: string }>('get_settings')
       .then(s => setPluginRender(s.plugin_render === 'panel' ? 'panel' : 'inline'))
       .catch(() => {})
+
+    window.addEventListener('focus', fetchPlugins)
+    return () => window.removeEventListener('focus', fetchPlugins)
   }, [])
 
   const intervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())

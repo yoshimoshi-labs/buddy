@@ -218,6 +218,14 @@ impl AudioPipeline {
         ))
     }
 
+    pub fn pause(&self) {
+        self._mic.pause();
+    }
+
+    pub fn resume(&self) {
+        self._mic.resume();
+    }
+
     pub fn stop(mut self) {
         let _ = self.stop_tx.send(());
         if let Some(t) = self.segmenter_thread.take() {

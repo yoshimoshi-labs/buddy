@@ -1,4 +1,5 @@
 mod anthropic;
+mod gemini;
 mod openai;
 pub mod config;
 pub mod provider;
@@ -26,6 +27,7 @@ impl LineSelection {
 }
 
 use anthropic::AnthropicProvider;
+use gemini::GeminiProvider;
 use openai::OpenAIProvider;
 use provider::LLMProvider;
 
@@ -35,6 +37,7 @@ impl ProviderFactory {
     pub fn get(provider: &str) -> anyhow::Result<Box<dyn LLMProvider>> {
         match provider {
             "anthropic" => Ok(Box::new(AnthropicProvider)),
+            "gemini" => Ok(Box::new(GeminiProvider)),
             "openai" => Ok(Box::new(OpenAIProvider)),
             other => Err(anyhow::anyhow!("Unknown provider: {other}")),
         }

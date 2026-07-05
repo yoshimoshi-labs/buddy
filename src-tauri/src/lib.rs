@@ -16,6 +16,8 @@ pub fn run() {
             save_settings,
             list_running_apps,
             start_recording,
+            pause_recording,
+            resume_recording,
             stop_recording,
             get_model_states,
             download_model,

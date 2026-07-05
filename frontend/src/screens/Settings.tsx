@@ -31,6 +31,7 @@ interface SettingsData {
   onboarding_complete: boolean
   custom_whisper?: { repo: string; file: string; label: string; params?: string; size_hint?: string }
   anthropic_api_key?: string | null
+  google_gemini_api_key?: string | null
   plugin_render: string
 }
 
@@ -87,12 +88,15 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
   const [customSaving, setCustomSaving] = useState(false)
   const [apiKey, setApiKey] = useState('')
   const [apiKeySaving, setApiKeySaving] = useState(false)
+  const [geminiApiKey, setGeminiApiKey] = useState('')
+  const [geminiApiKeySaving, setGeminiApiKeySaving] = useState(false)
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
     invoke<SettingsData>('get_settings').then(s => {
       setSettings(s)
       setApiKey(s.anthropic_api_key ?? '')
+      setGeminiApiKey(s.google_gemini_api_key ?? '')
     })
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
@@ -272,6 +276,21 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
       onToast(String(e))
     } finally {
       setApiKeySaving(false)
+    }
+  }
+
+  async function handleSaveGeminiApiKey() {
+    if (!settings) return
+    setGeminiApiKeySaving(true)
+    try {
+      const updated = { ...settings, google_gemini_api_key: geminiApiKey.trim() || null }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+      onToast('Gemini API key saved.')
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setGeminiApiKeySaving(false)
     }
   }
 
@@ -723,6 +742,23 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
                   />
                   <button className="sa-btn" onClick={handleSaveApiKey} disabled={apiKeySaving}>
                     {apiKeySaving ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+                <div className="ai-row ai-row--divider">
+                  <div className="ai-row-info">
+                    <span className="ai-row-label">Google Gemini API Key</span>
+                    <span className="ai-row-sub">Used by all Gemini-powered plugins</span>
+                  </div>
+                  <input
+                    className="ai-key-input"
+                    type="password"
+                    placeholder="AIza…"
+                    value={geminiApiKey}
+                    onChange={e => setGeminiApiKey(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleSaveGeminiApiKey()}
+                  />
+                  <button className="sa-btn" onClick={handleSaveGeminiApiKey} disabled={geminiApiKeySaving}>
+                    {geminiApiKeySaving ? 'Saving…' : 'Save'}
                   </button>
                 </div>
                 <div className="ai-row ai-row--divider">

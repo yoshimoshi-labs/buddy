@@ -56,14 +56,17 @@ export default function App() {
       )}
 
       <div className="app-content">
-        {screen === 'transcript' && (
-          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} />
-        )}
-        {screen === 'settings' && (
-          <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} />
-        )}
-        {screen === 'onboarding' && (
+        {screen === 'onboarding' ? (
           <Onboarding onToast={showToast} onComplete={() => setScreen('transcript')} />
+        ) : (
+          <>
+            <div style={{ display: screen === 'transcript' ? 'contents' : 'none' }}>
+              <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} />
+            </div>
+            <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
+              <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} />
+            </div>
+          </>
         )}
       </div>
 

@@ -188,6 +188,34 @@ pub fn start_recording(
 }
 
 #[tauri::command]
+pub fn pause_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    let s = state.lock().unwrap();
+    if !s.is_recording || s.is_paused {
+        return Ok(());
+    }
+    if let Some(p) = &s.pipeline {
+        p.pause();
+    }
+    drop(s);
+    state.lock().unwrap().is_paused = true;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn resume_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    let s = state.lock().unwrap();
+    if !s.is_recording || !s.is_paused {
+        return Ok(());
+    }
+    if let Some(p) = &s.pipeline {
+        p.resume();
+    }
+    drop(s);
+    state.lock().unwrap().is_paused = false;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let pipeline = {
         let mut s = state.lock().unwrap();
@@ -195,6 +223,7 @@ pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), Stri
             return Err("Not recording".to_string());
         }
         s.is_recording = false;
+        s.is_paused = false;
         s.pipeline.take()
     };
 
@@ -633,7 +662,9 @@ pub fn open_system_settings(section: &str) {
 
 #[tauri::command]
 pub fn get_plugins(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<PluginConfig> {
-    state.lock().unwrap().plugins.clone()
+    let fresh = buddy::plugins::load_plugins();
+    state.lock().unwrap().plugins = fresh.clone();
+    fresh
 }
 
 #[tauri::command]

@@ -20,7 +20,7 @@ export interface UseTranscriptReturn {
   setAutoscroll: (v: boolean) => void
   startRecording: () => Promise<void>
   stopRecording: () => Promise<void>
-  togglePause: () => void
+  togglePause: () => Promise<void>
   resetTranscript: () => Promise<void>
   exportTranscript: () => Promise<string | null>
 }
@@ -70,10 +70,15 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
     updatePhase('idle')
   }, [updatePhase])
 
-  const togglePause = useCallback(() => {
+  const togglePause = useCallback(async () => {
     setPhase(p => {
       const next = p === 'recording' ? 'paused' : 'recording'
       onPhaseChange?.(next)
+      if (next === 'paused') {
+        invoke('pause_recording').catch(e => console.error('pause_recording failed:', e))
+      } else {
+        invoke('resume_recording').catch(e => console.error('resume_recording failed:', e))
+      }
       return next
     })
   }, [onPhaseChange])

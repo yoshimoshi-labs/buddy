@@ -49,6 +49,8 @@ pub struct Settings {
     pub custom_whisper: Option<CustomWhisperConfig>,
     #[serde(default)]
     pub anthropic_api_key: Option<String>,
+    #[serde(default)]
+    pub google_gemini_api_key: Option<String>,
     #[serde(default = "default_plugin_render")]
     pub plugin_render: String,
 }
@@ -68,6 +70,7 @@ impl Default for Settings {
             onboarding_complete: false,
             custom_whisper: None,
             anthropic_api_key: None,
+            google_gemini_api_key: None,
             plugin_render: default_plugin_render(),
         }
     }

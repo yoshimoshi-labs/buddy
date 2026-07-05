@@ -56,10 +56,22 @@ pub fn resample_chunk(resampler: &mut Async<f32>, chunk: &[f32]) -> Result<Vec<f
 }
 
 pub struct MicCapture {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
 }
 
 impl MicCapture {
+    pub fn pause(&self) {
+        if let Err(e) = self.stream.pause() {
+            log::warn!("Failed to pause mic stream: {e}");
+        }
+    }
+
+    pub fn resume(&self) {
+        if let Err(e) = self.stream.play() {
+            log::warn!("Failed to resume mic stream: {e}");
+        }
+    }
+
     pub fn start(mut producer: AudioProducer) -> Result<Self> {
         let host = cpal::default_host();
         let device = host
@@ -117,7 +129,7 @@ impl MicCapture {
         )?;
 
         stream.play()?;
-        Ok(Self { _stream: stream })
+        Ok(Self { stream })
     }
 }
 
