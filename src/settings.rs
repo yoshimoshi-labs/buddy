@@ -47,6 +47,8 @@ pub struct Settings {
     pub onboarding_complete: bool,
     #[serde(default)]
     pub custom_whisper: Option<CustomWhisperConfig>,
+    #[serde(default)]
+    pub anthropic_api_key: Option<String>,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             confirmed_engine: EngineChoice::default(),
             onboarding_complete: false,
             custom_whisper: None,
+            anthropic_api_key: None,
         }
     }
 }
