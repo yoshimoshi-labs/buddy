@@ -5,7 +5,7 @@ use anyhow::Result;
 use hf_hub::api::sync::Api;
 use hf_hub::{Cache, Repo, RepoType};
 
-use crate::settings::EngineChoice;
+use crate::settings::{CustomWhisperConfig, EngineChoice};
 
 /// Whether the model files for a given engine are present in the local hf-hub cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,9 +14,10 @@ pub enum ModelStatus {
     NeedsDownload,
 }
 
-/// Static description of the files that make up a model.
+/// Description of the files that make up a model.
+#[derive(Clone)]
 pub struct EngineModelSpec {
-    pub repo: &'static str,
+    pub repo: String,
     /// Paths relative to the snapshot root that must all be present for `Ready`.
     pub files: Vec<String>,
     /// Rough download size shown before files exist locally.
@@ -31,26 +32,27 @@ pub enum DownloadEvent {
     Error(String),
 }
 
-/// Returns the repo ID, required file list, and approximate size for every `EngineChoice`.
+/// Returns the repo ID, required file list, and approximate size for every built-in `EngineChoice`.
+/// Panics for `EngineChoice::CustomWhisper` — use `model_spec_for_custom` instead.
 pub fn model_spec(choice: &EngineChoice) -> EngineModelSpec {
     match choice {
         EngineChoice::WhisperTiny => EngineModelSpec {
-            repo: "ggerganov/whisper.cpp",
+            repo: "ggerganov/whisper.cpp".to_string(),
             files: vec!["ggml-tiny.bin".to_string()],
             size_hint: "~75 MB",
         },
         EngineChoice::WhisperBase => EngineModelSpec {
-            repo: "ggerganov/whisper.cpp",
+            repo: "ggerganov/whisper.cpp".to_string(),
             files: vec!["ggml-base.bin".to_string()],
             size_hint: "~142 MB",
         },
         EngineChoice::WhisperLargeV3Turbo => EngineModelSpec {
-            repo: "ggerganov/whisper.cpp",
+            repo: "ggerganov/whisper.cpp".to_string(),
             files: vec!["ggml-large-v3-turbo.bin".to_string()],
             size_hint: "~809 MB",
         },
         EngineChoice::MoonshineTiny => EngineModelSpec {
-            repo: "UsefulSensors/moonshine",
+            repo: "UsefulSensors/moonshine".to_string(),
             files: vec![
                 "onnx/tiny/preprocess.onnx".to_string(),
                 "onnx/tiny/encode.onnx".to_string(),
@@ -59,7 +61,31 @@ pub fn model_spec(choice: &EngineChoice) -> EngineModelSpec {
             ],
             size_hint: "~50 MB",
         },
+        EngineChoice::CustomWhisper => {
+            panic!("use model_spec_for_custom() for CustomWhisper")
+        }
     }
+}
+
+/// Builds an `EngineModelSpec` from a `CustomWhisperConfig`.
+pub fn model_spec_for_custom(cfg: &CustomWhisperConfig) -> EngineModelSpec {
+    EngineModelSpec {
+        repo: cfg.repo.clone(),
+        files: vec![cfg.file.clone()],
+        size_hint: "unknown",
+    }
+}
+
+/// Checks whether all files in `spec` are present in the given cache root.
+pub fn check_status_for_spec(spec: &EngineModelSpec, cache_root: &Path) -> ModelStatus {
+    let cache = Cache::new(cache_root.to_path_buf());
+    let repo = cache.repo(Repo::new(spec.repo.clone(), RepoType::Model));
+    for file in &spec.files {
+        if repo.get(file).is_none() {
+            return ModelStatus::NeedsDownload;
+        }
+    }
+    ModelStatus::Ready
 }
 
 /// Checks whether all model files for `choice` are present in the default hf-hub cache.
@@ -70,23 +96,19 @@ pub fn check_status(choice: &EngineChoice) -> ModelStatus {
 
 /// Like `check_status` but against an arbitrary cache root — used in tests.
 pub fn check_status_with_cache(choice: &EngineChoice, cache_root: &Path) -> ModelStatus {
-    let cache = Cache::new(cache_root.to_path_buf());
-    let spec = model_spec(choice);
-    let repo = cache.repo(Repo::new(spec.repo.to_string(), RepoType::Model));
-    for file in &spec.files {
-        if repo.get(file).is_none() {
-            return ModelStatus::NeedsDownload;
-        }
-    }
-    ModelStatus::Ready
+    check_status_for_spec(&model_spec(choice), cache_root)
 }
 
-/// Downloads all model files for `choice` and sends per-file progress events on `tx`.
+/// Checks whether the custom whisper model is present in the default hf-hub cache.
+pub fn check_status_custom(cfg: &CustomWhisperConfig) -> ModelStatus {
+    check_status_for_spec(&model_spec_for_custom(cfg), Cache::default().path())
+}
+
+/// Downloads all files described by `spec` and sends per-file progress events on `tx`.
 /// Runs synchronously — always call from a background thread.
-pub fn download(choice: &EngineChoice, tx: &mpsc::Sender<DownloadEvent>) -> Result<()> {
-    let spec = model_spec(choice);
+pub fn download_with_spec(spec: &EngineModelSpec, tx: &mpsc::Sender<DownloadEvent>) -> Result<()> {
     let api = Api::new()?;
-    let repo = api.model(spec.repo.to_string());
+    let repo = api.model(spec.repo.clone());
     let total = spec.files.len();
 
     for (index, filename) in spec.files.iter().enumerate() {
@@ -106,11 +128,16 @@ pub fn download(choice: &EngineChoice, tx: &mpsc::Sender<DownloadEvent>) -> Resu
     Ok(())
 }
 
-/// Deletes the hf-hub cache directory for `choice`'s repo.
+/// Downloads all model files for `choice` and sends per-file progress events on `tx`.
+/// Runs synchronously — always call from a background thread.
+pub fn download(choice: &EngineChoice, tx: &mpsc::Sender<DownloadEvent>) -> Result<()> {
+    download_with_spec(&model_spec(choice), tx)
+}
+
+/// Deletes the hf-hub cache directory described by `spec`.
 /// Safe to call even if the model was never downloaded.
-pub fn delete(choice: &EngineChoice) -> Result<()> {
+pub fn delete_with_spec(spec: &EngineModelSpec) -> Result<()> {
     let cache = Cache::default();
-    let spec = model_spec(choice);
     let folder = format!("models--{}", spec.repo.replace('/', "--"));
     let model_dir = cache.path().join(&folder);
     if model_dir.exists() {
@@ -118,6 +145,12 @@ pub fn delete(choice: &EngineChoice) -> Result<()> {
         log::info!("Deleted model cache: {}", model_dir.display());
     }
     Ok(())
+}
+
+/// Deletes the hf-hub cache directory for `choice`'s repo.
+/// Safe to call even if the model was never downloaded.
+pub fn delete(choice: &EngineChoice) -> Result<()> {
+    delete_with_spec(&model_spec(choice))
 }
 
 /// Returns total on-disk bytes used by the cached model, or `None` if not downloaded.

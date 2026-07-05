@@ -57,17 +57,26 @@ impl AppState {
         let confirmed_engine: Arc<Mutex<Box<dyn TranscriptionEngine>>> =
             Arc::new(Mutex::new(Box::new(StubEngine)));
 
-        let all_choices = [
+        let mut all_choices = vec![
             EngineChoice::WhisperTiny,
             EngineChoice::WhisperBase,
             EngineChoice::WhisperLargeV3Turbo,
             EngineChoice::MoonshineTiny,
         ];
+        if settings.custom_whisper.is_some() {
+            all_choices.push(EngineChoice::CustomWhisper);
+        }
 
         let model_states: HashMap<EngineChoice, ModelUiState> = all_choices
             .iter()
             .map(|c| {
-                let state = match models::check_status(c) {
+                let status = if *c == EngineChoice::CustomWhisper {
+                    let cfg = settings.custom_whisper.as_ref().expect("CustomWhisper only in all_choices when config is set");
+                    models::check_status_custom(cfg)
+                } else {
+                    models::check_status(c)
+                };
+                let state = match status {
                     ModelStatus::Ready => ModelUiState::Ready,
                     ModelStatus::NeedsDownload => ModelUiState::NeedsDownload,
                 };
@@ -137,7 +146,7 @@ pub fn load_engine_for_choice(
 ) -> anyhow::Result<Box<dyn TranscriptionEngine>> {
     use buddy::engine::{
         moonshine::{resolve_moonshine_models, MoonshineEngine},
-        whisper::{resolve_whisper_model, WhisperEngine},
+        whisper::{resolve_whisper_model, resolve_whisper_model_from_repo, WhisperEngine},
     };
     match choice {
         EngineChoice::WhisperTiny => {
@@ -155,6 +164,13 @@ pub fn load_engine_for_choice(
         EngineChoice::MoonshineTiny => {
             let m = resolve_moonshine_models("tiny")?;
             Ok(Box::new(MoonshineEngine::load(&m, "moonshine-tiny")?))
+        }
+        EngineChoice::CustomWhisper => {
+            let cfg = buddy::settings::load()
+                .custom_whisper
+                .ok_or_else(|| anyhow::anyhow!("No custom whisper config saved"))?;
+            let path = resolve_whisper_model_from_repo(&cfg.repo, &cfg.file)?;
+            Ok(Box::new(WhisperEngine::load(&path, &cfg.label)?))
         }
     }
 }

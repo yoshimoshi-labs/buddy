@@ -2,11 +2,23 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct CustomWhisperConfig {
+    pub repo: String,
+    pub file: String,
+    pub label: String,
+    #[serde(default)]
+    pub params: Option<String>,
+    #[serde(default)]
+    pub size_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum EngineChoice {
     WhisperTiny,
     WhisperBase,
     WhisperLargeV3Turbo,
     MoonshineTiny,
+    CustomWhisper,
 }
 
 impl Default for EngineChoice {
@@ -22,6 +34,7 @@ impl std::fmt::Display for EngineChoice {
             EngineChoice::WhisperBase => write!(f, "Whisper Base"),
             EngineChoice::WhisperLargeV3Turbo => write!(f, "Whisper large-v3-turbo"),
             EngineChoice::MoonshineTiny => write!(f, "Moonshine Tiny"),
+            EngineChoice::CustomWhisper => write!(f, "Custom Whisper"),
         }
     }
 }
@@ -32,6 +45,8 @@ pub struct Settings {
     pub confirmed_engine: EngineChoice,
     #[serde(default)]
     pub onboarding_complete: bool,
+    #[serde(default)]
+    pub custom_whisper: Option<CustomWhisperConfig>,
 }
 
 impl Default for Settings {
@@ -43,6 +58,7 @@ impl Default for Settings {
             ],
             confirmed_engine: EngineChoice::default(),
             onboarding_complete: false,
+            custom_whisper: None,
         }
     }
 }
@@ -135,6 +151,7 @@ mod tests {
             selected_apps: vec!["com.example.App".to_string()],
             confirmed_engine: EngineChoice::WhisperBase,
             onboarding_complete: false,
+            custom_whisper: None,
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
@@ -156,6 +173,7 @@ mod tests {
             selected_apps: vec!["com.example.App".to_string()],
             confirmed_engine: EngineChoice::WhisperTiny,
             onboarding_complete: true,
+            custom_whisper: None,
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();

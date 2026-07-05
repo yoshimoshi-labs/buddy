@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import './Settings.css'
 
-type EngineChoice = 'WhisperTiny' | 'WhisperBase' | 'WhisperLargeV3Turbo' | 'MoonshineTiny'
+type EngineChoice = 'WhisperTiny' | 'WhisperBase' | 'WhisperLargeV3Turbo' | 'MoonshineTiny' | 'CustomWhisper'
 
 interface ModelUiState {
   status: 'ready' | 'needs_download' | 'downloading' | 'error'
@@ -29,6 +29,7 @@ interface SettingsData {
   selected_apps: string[]
   confirmed_engine: EngineChoice
   onboarding_complete: boolean
+  custom_whisper?: { repo: string; file: string; label: string; params?: string; size_hint?: string }
 }
 
 interface RunningApp {
@@ -41,6 +42,7 @@ const MODEL_META: Record<EngineChoice, { name: string; params: string }> = {
   WhisperBase: { name: 'Whisper Base', params: '74M params' },
   WhisperLargeV3Turbo: { name: 'Whisper Large v3 Turbo', params: '809M params' },
   MoonshineTiny: { name: 'Moonshine Tiny', params: '27M params' },
+  CustomWhisper: { name: 'Custom Whisper', params: 'custom' },
 }
 
 interface Props {
@@ -64,6 +66,13 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
   const [storageChoice, setStorageChoice] = useState<'documents' | 'icloud' | 'custom'>('documents')
   const [customFolder, setCustomFolder] = useState<string | null>(null)
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
+  const [showCustomForm, setShowCustomForm] = useState(false)
+  const [customRepo, setCustomRepo] = useState('')
+  const [customFile, setCustomFile] = useState('')
+  const [customLabel, setCustomLabel] = useState('')
+  const [customParams, setCustomParams] = useState('')
+  const [customSizeHint, setCustomSizeHint] = useState('')
+  const [customSaving, setCustomSaving] = useState(false)
 
   useEffect(() => {
     invoke<SettingsData>('get_settings').then(setSettings)
@@ -162,6 +171,50 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
     }
   }
 
+  async function handleSaveCustom() {
+    if (!customRepo.trim() || !customFile.trim() || !customLabel.trim()) {
+      onToast('All three fields are required.')
+      return
+    }
+    setCustomSaving(true)
+    try {
+      await invoke('save_custom_whisper', {
+        repo: customRepo.trim(),
+        file: customFile.trim(),
+        label: customLabel.trim(),
+        params: customParams.trim() || null,
+        sizeHint: customSizeHint.trim() || null,
+      })
+      const updated = await invoke<SettingsData>('get_settings')
+      setSettings(updated)
+      const states = await invoke<ModelStateEntry[]>('get_model_states')
+      setModelStates(states)
+      setShowCustomForm(false)
+      setCustomRepo('')
+      setCustomFile('')
+      setCustomLabel('')
+      setCustomParams('')
+      setCustomSizeHint('')
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setCustomSaving(false)
+    }
+  }
+
+  async function handleRemoveCustom() {
+    try {
+      await invoke('remove_custom_whisper')
+      const updated = await invoke<SettingsData>('get_settings')
+      setSettings(updated)
+      const states = await invoke<ModelStateEntry[]>('get_model_states')
+      setModelStates(states)
+      onToast('Custom model removed.')
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
   async function handleToggleApp(bundleId: string) {
     if (!settings) return
     const selected = settings.selected_apps.includes(bundleId)
@@ -222,7 +275,11 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
     })
 
   const activeModelEntry = modelStates.find(m => m.choice === settings?.confirmed_engine)
-  const activeModelName = activeModelEntry ? MODEL_META[activeModelEntry.choice]?.name : '—'
+  const activeModelName = activeModelEntry
+    ? (activeModelEntry.choice === 'CustomWhisper' && settings?.custom_whisper
+        ? settings.custom_whisper.label
+        : MODEL_META[activeModelEntry.choice]?.name)
+    : '—'
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary =
     selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`
@@ -248,7 +305,14 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
           {expanded.model && (
             <div className="settings-card anim">
               {modelStates.map((entry, i) => {
+                const isCustom = entry.choice === 'CustomWhisper'
+                const displayName = isCustom && settings?.custom_whisper
+                  ? settings.custom_whisper.label
+                  : MODEL_META[entry.choice]?.name ?? entry.choice
                 const meta = MODEL_META[entry.choice]
+                const displayParams = isCustom && settings?.custom_whisper?.params
+                  ? settings.custom_whisper.params
+                  : meta?.params
                 const { status } = entry.state
                 const isActive = settings?.confirmed_engine === entry.choice
                 const pct =
@@ -271,11 +335,11 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
                     <span className="model-check">{status === 'ready' && isActive ? '✓' : ''}</span>
                     <div className="model-info">
                       <div className="model-name-row">
-                        <span className="model-name">{meta?.name ?? entry.choice}</span>
+                        <span className="model-name">{displayName}</span>
                         {status === 'ready' && <span className="model-badge">Installed</span>}
                       </div>
                       <span className="model-meta">
-                        {meta?.params} · {entry.size_hint}
+                        {displayParams} · {entry.size_hint}
                       </span>
                       {status === 'downloading' && (
                         <div className="model-progress-row">
@@ -290,26 +354,138 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
                       )}
                     </div>
                     <div className="model-actions" onClick={e => e.stopPropagation()}>
-                      {status === 'needs_download' && (
-                        <button className="sa-btn" onClick={() => handleDownload(entry.choice)}>
-                          ↓ Download
-                        </button>
-                      )}
-                      {status === 'downloading' && (
-                        <button className="sa-btn sa-btn--muted">Cancel</button>
-                      )}
-                      {status === 'ready' && (
-                        <button
-                          className="sa-btn sa-btn--delete"
-                          onClick={() => handleDelete(entry.choice)}
-                        >
-                          Delete
-                        </button>
+                      {isCustom ? (
+                        <>
+                          {status === 'needs_download' && (
+                            <button className="sa-btn" onClick={() => handleDownload(entry.choice)}>
+                              ↓ Download
+                            </button>
+                          )}
+                          {status === 'downloading' && (
+                            <button className="sa-btn sa-btn--muted">Cancel</button>
+                          )}
+                          {status === 'ready' && (
+                            <button
+                              className="sa-btn sa-btn--delete"
+                              onClick={() => handleDelete(entry.choice)}
+                            >
+                              Delete Files
+                            </button>
+                          )}
+                          <button
+                            className="sa-btn sa-btn--delete"
+                            onClick={handleRemoveCustom}
+                          >
+                            Remove
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {status === 'needs_download' && (
+                            <button className="sa-btn" onClick={() => handleDownload(entry.choice)}>
+                              ↓ Download
+                            </button>
+                          )}
+                          {status === 'downloading' && (
+                            <button className="sa-btn sa-btn--muted">Cancel</button>
+                          )}
+                          {status === 'ready' && (
+                            <button
+                              className="sa-btn sa-btn--delete"
+                              onClick={() => handleDelete(entry.choice)}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
                 )
               })}
+
+              {/* Custom Whisper — add / replace button or inline form */}
+              <div className="model-row model-row--divider">
+                {showCustomForm ? (
+                  <div className="custom-whisper-form" onClick={e => e.stopPropagation()}>
+                    <div className="custom-whisper-field">
+                      <label className="custom-whisper-label">HuggingFace repo</label>
+                      <input
+                        className="custom-whisper-input"
+                        placeholder="ggerganov/whisper.cpp"
+                        value={customRepo}
+                        onChange={e => setCustomRepo(e.target.value)}
+                      />
+                    </div>
+                    <div className="custom-whisper-field">
+                      <label className="custom-whisper-label">File path in repo</label>
+                      <input
+                        className="custom-whisper-input"
+                        placeholder="ggml-small.bin"
+                        value={customFile}
+                        onChange={e => setCustomFile(e.target.value)}
+                      />
+                    </div>
+                    <div className="custom-whisper-field">
+                      <label className="custom-whisper-label">Display label</label>
+                      <input
+                        className="custom-whisper-input"
+                        placeholder="Whisper Small"
+                        value={customLabel}
+                        onChange={e => setCustomLabel(e.target.value)}
+                      />
+                    </div>
+                    <div className="custom-whisper-field">
+                      <label className="custom-whisper-label">Parameters (optional)</label>
+                      <input
+                        className="custom-whisper-input"
+                        placeholder="244M params"
+                        value={customParams}
+                        onChange={e => setCustomParams(e.target.value)}
+                      />
+                    </div>
+                    <div className="custom-whisper-field">
+                      <label className="custom-whisper-label">Download size (optional)</label>
+                      <input
+                        className="custom-whisper-input"
+                        placeholder="~500 MB"
+                        value={customSizeHint}
+                        onChange={e => setCustomSizeHint(e.target.value)}
+                      />
+                    </div>
+                    <div className="custom-whisper-actions">
+                      <button
+                        className="sa-btn sa-btn--muted"
+                        onClick={() => { setShowCustomForm(false); setCustomRepo(''); setCustomFile(''); setCustomLabel(''); setCustomParams(''); setCustomSizeHint('') }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="sa-btn"
+                        onClick={handleSaveCustom}
+                        disabled={customSaving}
+                      >
+                        {customSaving ? 'Fetching…' : 'Fetch ↓'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    className="sa-btn custom-whisper-add-btn"
+                    onClick={() => {
+                      const existing = settings?.custom_whisper
+                      setCustomRepo(existing?.repo ?? '')
+                      setCustomFile(existing?.file ?? '')
+                      setCustomLabel(existing?.label ?? '')
+                      setCustomParams(existing?.params ?? '')
+                      setCustomSizeHint(existing?.size_hint ?? '')
+                      setShowCustomForm(true)
+                    }}
+                  >
+                    {settings?.custom_whisper ? '± Replace custom Whisper model' : '+ Add custom Whisper model'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </section>

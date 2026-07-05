@@ -21,6 +21,8 @@ pub fn run() {
             download_model,
             delete_model,
             swap_engine,
+            save_custom_whisper,
+            remove_custom_whisper,
             export_transcript,
             reset_transcript,
             open_system_settings,
