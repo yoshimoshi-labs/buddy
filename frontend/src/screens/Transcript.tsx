@@ -1,19 +1,16 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useCallback } from 'react'
 import './Transcript.css'
 import TranscriptLine from '../components/TranscriptLine'
 import { useTranscript, type RecordingPhase } from '../hooks/useTranscript'
-import type { LineSelection, PluginConfig } from '../plugins/types'
+import { usePlugins } from '../hooks/usePlugins'
 
 interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
   variant?: 'toolbar' | 'minimal'
-  plugins?: PluginConfig[]
-  onRunPlugin?: (pluginId: string, selection: LineSelection) => void
-  onRunCustom?: (prompt: string, selection: LineSelection) => void
 }
 
-export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar', plugins = [], onRunPlugin, onRunCustom }: Props) {
+export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar' }: Props) {
   const {
     entries,
     phase,
@@ -26,15 +23,16 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     exportTranscript,
   } = useTranscript(onPhaseChange)
 
+  const { selection, setSelection, plugins, invokePlugin } = usePlugins()
+
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [selection, setSelection] = useState<LineSelection | null>(null)
 
   const handleLineClick = useCallback((index: number, extend: boolean) => {
     setSelection(prev => {
       if (!prev || !extend) return { start: index, end: index }
       return { start: Math.min(prev.start, index), end: Math.max(prev.end, index) }
     })
-  }, [])
+  }, [setSelection])
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -42,7 +40,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
+  }, [setSelection])
 
   const hasLines = entries.length > 0
   const isLive = phase === 'recording'
@@ -158,8 +156,8 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
                   showActionBar={showActionBar}
                   plugins={plugins}
                   onLineClick={handleLineClick}
-                  onRunPlugin={onRunPlugin ? (id) => onRunPlugin(id, selection!) : undefined}
-                  onRunCustom={onRunCustom ? (p) => onRunCustom(p, selection!) : undefined}
+                  onRunPlugin={(id) => invokePlugin(id)}
+                  onRunCustom={(p) => invokePlugin('custom', p)}
                 />
               )
             })}
