@@ -33,6 +33,7 @@ pub fn run() {
             open_system_settings,
             check_permissions,
             get_plugins,
+            get_all_plugins,
             invoke_plugin,
             rerun_plugin,
             get_sidecar_threads,

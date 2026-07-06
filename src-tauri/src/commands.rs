@@ -737,6 +737,15 @@ pub fn open_system_settings(section: &str) {
 #[tauri::command]
 pub fn get_plugins(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<PluginConfig> {
     let fresh = buddy::plugins::load_plugins();
+    let mut s = state.lock().unwrap();
+    s.plugins = fresh.clone();
+    let disabled = s.settings.disabled_plugins.clone();
+    fresh.into_iter().filter(|p| !disabled.contains(&p.id)).collect()
+}
+
+#[tauri::command]
+pub fn get_all_plugins(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<PluginConfig> {
+    let fresh = buddy::plugins::load_plugins();
     state.lock().unwrap().plugins = fresh.clone();
     fresh
 }
@@ -801,7 +810,12 @@ pub async fn invoke_plugin(
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .map_err(|e| {
+        log::error!("invoke_plugin LLM call failed: {e}");
+        e
+    })?;
 
     let thread = LLMThread {
         id: uuid::Uuid::new_v4().to_string(),
@@ -869,7 +883,12 @@ pub async fn rerun_plugin(
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .map_err(|e| {
+        log::error!("rerun_plugin LLM call failed: {e}");
+        e
+    })?;
 
     thread.response = response;
     thread.provider = provider_name;

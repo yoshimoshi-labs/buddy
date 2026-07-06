@@ -32,11 +32,13 @@ interface SettingsData {
   custom_whisper?: { repo: string; file: string; label: string; params?: string; size_hint?: string }
   anthropic_api_key?: string | null
   google_gemini_api_key?: string | null
+  openai_api_key?: string | null
   plugin_render: string
   auto_export: boolean
   default_plugin_id: string | null
   allow_editing: boolean
   transcript_variant: string
+  disabled_plugins: string[]
 }
 
 interface PluginConfig {
@@ -96,6 +98,8 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
   const [apiKeySaving, setApiKeySaving] = useState(false)
   const [geminiApiKey, setGeminiApiKey] = useState('')
   const [geminiApiKeySaving, setGeminiApiKeySaving] = useState(false)
+  const [openaiApiKey, setOpenaiApiKey] = useState('')
+  const [openaiApiKeySaving, setOpenaiApiKeySaving] = useState(false)
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
@@ -103,11 +107,12 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
       setSettings(s)
       setApiKey(s.anthropic_api_key ?? '')
       setGeminiApiKey(s.google_gemini_api_key ?? '')
+      setOpenaiApiKey(s.openai_api_key ?? '')
     })
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
     invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
-    invoke<PluginConfig[]>('get_plugins').then(setPluginsList).catch(() => {})
+    invoke<PluginConfig[]>('get_all_plugins').then(setPluginsList).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -300,6 +305,21 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     }
   }
 
+  async function handleSaveOpenAIApiKey() {
+    if (!settings) return
+    setOpenaiApiKeySaving(true)
+    try {
+      const updated = { ...settings, openai_api_key: openaiApiKey.trim() || null }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+      onToast('OpenAI API key saved.')
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setOpenaiApiKeySaving(false)
+    }
+  }
+
   async function handleToggleAutoExport() {
     if (!settings) return
     try {
@@ -326,6 +346,21 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     if (!settings) return
     try {
       const updated = { ...settings, plugin_render: value }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  async function handleTogglePlugin(pluginId: string) {
+    if (!settings) return
+    const disabled = settings.disabled_plugins ?? []
+    const next = disabled.includes(pluginId)
+      ? disabled.filter(id => id !== pluginId)
+      : [...disabled, pluginId]
+    const updated = { ...settings, disabled_plugins: next }
+    try {
       await invoke('save_settings', { newSettings: updated })
       setSettings(updated)
     } catch (e) {
@@ -835,6 +870,23 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
                 </div>
                 <div className="ai-row ai-row--divider">
                   <div className="ai-row-info">
+                    <span className="ai-row-label">OpenAI API Key</span>
+                    <span className="ai-row-sub">Used by all OpenAI-powered plugins</span>
+                  </div>
+                  <input
+                    className="ai-key-input"
+                    type="password"
+                    placeholder="sk-…"
+                    value={openaiApiKey}
+                    onChange={e => setOpenaiApiKey(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleSaveOpenAIApiKey()}
+                  />
+                  <button className="sa-btn" onClick={handleSaveOpenAIApiKey} disabled={openaiApiKeySaving}>
+                    {openaiApiKeySaving ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+                <div className="ai-row ai-row--divider">
+                  <div className="ai-row-info">
                     <span className="ai-row-label">Response display</span>
                     <span className="ai-row-sub">Where LLM responses appear</span>
                   </div>
@@ -865,7 +917,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
         <section className="settings-section">
           <div className="settings-section-header" onClick={() => toggleSection('plugins')}>
             <span className="settings-section-label">Plugins</span>
-            <span className="settings-section-summary">{pluginsList.length > 0 ? `${pluginsList.length} plugin${pluginsList.length > 1 ? 's' : ''}` : 'None'}</span>
+            <span className="settings-section-summary">{pluginsList.length > 0 ? `${pluginsList.filter(p => !(settings?.disabled_plugins ?? []).includes(p.id)).length}/${pluginsList.length} enabled` : 'None'}</span>
             <div className="settings-flex-gap" />
             <span className={`settings-chevron${expanded.plugins ? ' open' : ''}`}>▶</span>
           </div>
@@ -877,18 +929,26 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
                     No plugins configured. Edit <code>~/.config/buddy/plugins.json</code> to add plugins.
                   </div>
                 ) : (
-                  pluginsList.map((plugin, i) => (
-                    <div key={plugin.id} className={`plugin-row${i > 0 ? ' plugin-row--divider' : ''}`}>
-                      <div className="plugin-info">
-                        <div className="plugin-name-row">
-                          <span className="plugin-name">{plugin.name}</span>
-                          <span className="plugin-provider-badge">{plugin.provider}</span>
+                  pluginsList.map((plugin, i) => {
+                    const isEnabled = !(settings?.disabled_plugins ?? []).includes(plugin.id)
+                    return (
+                      <div key={plugin.id} className={`plugin-row${i > 0 ? ' plugin-row--divider' : ''}`}>
+                        <div className="plugin-info">
+                          <div className="plugin-name-row">
+                            <span className="plugin-name">{plugin.name}</span>
+                            <span className="plugin-provider-badge">{plugin.provider}</span>
+                          </div>
+                          <span className="plugin-model">{plugin.model}</span>
                         </div>
-                        <span className="plugin-model">{plugin.model}</span>
+                        <button
+                          className={`toggle-switch${isEnabled ? ' toggle-switch--on' : ''}`}
+                          role="switch"
+                          aria-checked={isEnabled}
+                          onClick={() => handleTogglePlugin(plugin.id)}
+                        />
                       </div>
-                      <div className="plugin-toggle active" title="Active" />
-                    </div>
-                  ))
+                    )
+                  })
                 )}
                 {pluginsList.length > 1 && (
                   <div className="plugin-row plugin-row--divider">

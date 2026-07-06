@@ -51,6 +51,8 @@ pub struct Settings {
     pub anthropic_api_key: Option<String>,
     #[serde(default)]
     pub google_gemini_api_key: Option<String>,
+    #[serde(default)]
+    pub openai_api_key: Option<String>,
     #[serde(default = "default_plugin_render")]
     pub plugin_render: String,
     #[serde(default)]
@@ -61,6 +63,8 @@ pub struct Settings {
     pub allow_editing: bool,
     #[serde(default = "default_transcript_variant")]
     pub transcript_variant: String,
+    #[serde(default)]
+    pub disabled_plugins: Vec<String>,
 }
 
 fn default_plugin_render() -> String {
@@ -83,11 +87,13 @@ impl Default for Settings {
             custom_whisper: None,
             anthropic_api_key: None,
             google_gemini_api_key: None,
+            openai_api_key: None,
             plugin_render: default_plugin_render(),
             auto_export: false,
             default_plugin_id: None,
             allow_editing: false,
             transcript_variant: default_transcript_variant(),
+            disabled_plugins: Vec::new(),
         }
     }
 }

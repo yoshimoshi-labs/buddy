@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PluginConfig } from '../plugins/types'
 import './FloatingActionBar.css'
 
@@ -12,8 +12,36 @@ interface FloatingActionBarProps {
 export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, flipDown = false }: FloatingActionBarProps) {
   const [customPrompt, setCustomPrompt] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+  useEffect(() => {
+    const first = buttonRefs.current.find(b => b !== null) ?? inputRef.current
+    first?.focus()
+  }, [])
+
+  function getFocusableItems(): (HTMLButtonElement | HTMLInputElement)[] {
+    const btns = buttonRefs.current.filter((b): b is HTMLButtonElement => b !== null)
+    return inputRef.current ? [...btns, inputRef.current] : btns
+  }
+
+  function handleBarKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    // Don't hijack left/right inside the text input when it has content
+    if (e.target === inputRef.current && customPrompt.length > 0) return
+
+    const items = getFocusableItems()
+    const current = document.activeElement
+    const idx = items.indexOf(current as HTMLButtonElement | HTMLInputElement)
+    if (idx === -1) return
+
+    e.preventDefault()
+    const next = e.key === 'ArrowRight'
+      ? (idx + 1) % items.length
+      : (idx - 1 + items.length) % items.length
+    items[next].focus()
+  }
+
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter' && customPrompt.trim()) {
       onRunCustom(customPrompt.trim())
       setCustomPrompt('')
@@ -25,13 +53,14 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, f
   }
 
   return (
-    <div className={`fab-bar${flipDown ? ' fab-bar--flip' : ''}`}>
+    <div className={`fab-bar${flipDown ? ' fab-bar--flip' : ''}`} onKeyDown={handleBarKeyDown}>
       <span className="fab-accent-dot" />
       <span className="fab-label">Ask an LLM</span>
       <span className="fab-sep" />
-      {plugins.map(plugin => (
+      {plugins.map((plugin, i) => (
         <button
           key={plugin.id}
+          ref={el => { buttonRefs.current[i] = el }}
           className="fab-plugin-btn"
           onClick={() => onRunPlugin(plugin.id)}
         >
@@ -45,7 +74,7 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, f
         placeholder="Ask…"
         value={customPrompt}
         onChange={e => setCustomPrompt(e.target.value)}
-        onKeyDown={handleKeyDown}
+        onKeyDown={handleInputKeyDown}
       />
     </div>
   )
