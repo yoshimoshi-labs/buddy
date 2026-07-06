@@ -6,6 +6,14 @@
   position: relative;
 }
 
+/* ── Main content row (scroll + optional side panel) ── */
+.transcript-body {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
 /* ── Scrollable content area ── */
 .transcript-scroll {
   flex: 1;

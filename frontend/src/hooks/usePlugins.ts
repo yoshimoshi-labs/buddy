@@ -21,7 +21,11 @@ export function usePlugins() {
       .catch(() => {})
 
     window.addEventListener('focus', fetchPlugins)
-    return () => window.removeEventListener('focus', fetchPlugins)
+    return () => {
+      window.removeEventListener('focus', fetchPlugins)
+      intervalsRef.current.forEach(iv => clearInterval(iv))
+      intervalsRef.current.clear()
+    }
   }, [])
 
   const intervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
@@ -57,7 +61,7 @@ export function usePlugins() {
     intervalsRef.current.set(thread.id, iv)
   }
 
-  async function invokePlugin(pluginId: string, customPrompt?: string) {
+  async function invokePlugin(pluginId: string, customPrompt?: string, onError?: (msg: string) => void) {
     if (!selection) return
     try {
       const thread = await invoke<LLMThread>('invoke_plugin', {
@@ -69,20 +73,22 @@ export function usePlugins() {
       setSelection(null)
     } catch (e) {
       console.error('invoke_plugin failed:', e)
-    }
-  }
-
-  async function rerunThread(threadId: string) {
-    try {
-      const updated = await invoke<LLMThread>('rerun_plugin', { threadId })
-      startStreaming(updated)
-    } catch (e) {
-      console.error('rerun_plugin failed:', e)
+      onError?.(String(e))
     }
   }
 
   function dismissThread(threadId: string) {
     setThreads(prev => prev.map(t => t.id === threadId ? { ...t, visible: false } : t))
+  }
+
+  async function rerunThread(threadId: string, onError?: (msg: string) => void) {
+    try {
+      const updated = await invoke<LLMThread>('rerun_plugin', { threadId })
+      startStreaming(updated)
+    } catch (e) {
+      console.error('rerun_plugin failed:', e)
+      onError?.(String(e))
+    }
   }
 
   return { selection, setSelection, threads, plugins, pluginRender, invokePlugin, rerunThread, dismissThread }

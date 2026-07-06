@@ -33,6 +33,8 @@ interface SettingsData {
   anthropic_api_key?: string | null
   google_gemini_api_key?: string | null
   plugin_render: string
+  auto_export: boolean
+  default_plugin_id: string | null
 }
 
 interface PluginConfig {
@@ -60,9 +62,11 @@ interface Props {
   onToast: (msg: string) => void
   transcriptVariant: 'toolbar' | 'minimal'
   onSetVariant: (v: 'toolbar' | 'minimal') => void
+  allowEditing: boolean
+  onSetAllowEditing: (v: boolean) => void
 }
 
-export default function Settings({ onToast, transcriptVariant, onSetVariant }: Props) {
+export default function Settings({ onToast, transcriptVariant, onSetVariant, allowEditing, onSetAllowEditing }: Props) {
   const [expanded, setExpanded] = useState({
     model: true,
     capture: true,
@@ -291,6 +295,28 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
       onToast(String(e))
     } finally {
       setGeminiApiKeySaving(false)
+    }
+  }
+
+  async function handleToggleAutoExport() {
+    if (!settings) return
+    try {
+      const updated = { ...settings, auto_export: !settings.auto_export }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  async function handleSetDefaultPlugin(pluginId: string | null) {
+    if (!settings) return
+    try {
+      const updated = { ...settings, default_plugin_id: pluginId }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+    } catch (e) {
+      onToast(String(e))
     }
   }
 
@@ -676,6 +702,19 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
               <option value="minimal">Minimal</option>
             </select>
           </div>
+          <div className="settings-card storage-row" style={{ marginTop: 1 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <span className="storage-label">Allow editing</span>
+              <span className="ai-row-sub">Double-click any transcript line to edit it</span>
+            </div>
+            <div className="settings-flex-gap" />
+            <button
+              className={`toggle-switch${allowEditing ? ' toggle-switch--on' : ''}`}
+              role="switch"
+              aria-checked={allowEditing}
+              onClick={() => onSetAllowEditing(!allowEditing)}
+            />
+          </div>
         </section>
 
         {/* ── Transcript Storage ───────────────────────────────────── */}
@@ -710,8 +749,23 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
                   </option>
                 </select>
               </div>
+              <div className="settings-card storage-row" style={{ marginTop: 1 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="storage-label">Auto Export</span>
+                  <span className="ai-row-sub">Automatically save transcript and LLM responses when recording stops</span>
+                </div>
+                <div className="settings-flex-gap" />
+                <button
+                  className={`toggle-switch${settings?.auto_export ? ' toggle-switch--on' : ''}`}
+                  role="switch"
+                  aria-checked={settings?.auto_export ?? false}
+                  onClick={handleToggleAutoExport}
+                />
+              </div>
               <p className="storage-hint">
-                Transcripts are saved locally as .txt with speaker labels. Nothing leaves your Mac.
+                {settings?.auto_export
+                  ? 'Transcripts are auto-saved to ~/Documents/Buddy when recording stops.'
+                  : 'Transcripts are only saved when you click Export. Nothing leaves your Mac unless you choose to.'}
               </p>
             </div>
           )}
@@ -818,13 +872,30 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant }: P
                     </div>
                   ))
                 )}
+                {pluginsList.length > 1 && (
+                  <div className="plugin-row plugin-row--divider">
+                    <div className="plugin-info">
+                      <span className="plugin-name">Default for "Ask…"</span>
+                      <span className="ai-row-sub">Provider used by the freeform ask bar</span>
+                    </div>
+                    <select
+                      className="storage-select"
+                      value={settings?.default_plugin_id ?? ''}
+                      onChange={e => handleSetDefaultPlugin(e.target.value || null)}
+                    >
+                      {pluginsList.map(p => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="plugin-row plugin-row--divider plugin-row--dimmed">
                   <span className="plugin-add-label">Add plugin…</span>
                   <span className="plugin-add-hint">Edit plugins.json</span>
                 </div>
               </div>
               <p className="storage-hint">
-                Requires an Anthropic API key — set it above.
+                Requires an API key for the plugin's provider — set it in the AI / LLM section above.
               </p>
             </div>
           )}

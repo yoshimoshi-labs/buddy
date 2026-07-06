@@ -53,6 +53,10 @@ pub struct Settings {
     pub google_gemini_api_key: Option<String>,
     #[serde(default = "default_plugin_render")]
     pub plugin_render: String,
+    #[serde(default)]
+    pub auto_export: bool,
+    #[serde(default)]
+    pub default_plugin_id: Option<String>,
 }
 
 fn default_plugin_render() -> String {
@@ -72,6 +76,8 @@ impl Default for Settings {
             anthropic_api_key: None,
             google_gemini_api_key: None,
             plugin_render: default_plugin_render(),
+            auto_export: false,
+            default_plugin_id: None,
         }
     }
 }

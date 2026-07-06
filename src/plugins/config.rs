@@ -18,8 +18,9 @@ pub struct PluginsFile {
 }
 
 pub fn plugins_file_path() -> PathBuf {
-    directories::ProjectDirs::from("", "", "buddy")
-        .map(|dirs| dirs.config_dir().join("plugins.json"))
+    std::env::var("HOME")
+        .ok()
+        .map(|home| PathBuf::from(home).join(".config").join("buddy").join("plugins.json"))
         .unwrap_or_else(|| PathBuf::from("plugins.json"))
 }
 

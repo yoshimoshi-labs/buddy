@@ -1,3 +1,4 @@
+import { useState, useRef, useEffect } from 'react'
 import './TranscriptLine.css'
 import type { TranscriptEntry } from '../hooks/useTranscript'
 import type { ActiveThread, PluginConfig } from '../plugins/types'
@@ -10,6 +11,7 @@ interface Props {
   index: number
   isSelected?: boolean
   showActionBar?: boolean
+  allowEditing?: boolean
   plugins?: PluginConfig[]
   threads?: ActiveThread[]
   onLineClick?: (index: number, extend: boolean) => void
@@ -17,6 +19,7 @@ interface Props {
   onRunCustom?: (prompt: string) => void
   onRerunThread?: (id: string) => void
   onDismissThread?: (id: string) => void
+  onEditEntry?: (id: string, text: string) => void
 }
 
 const SPEAKER_COLORS: Record<string, string> = {
@@ -34,6 +37,7 @@ export default function TranscriptLine({
   index,
   isSelected = false,
   showActionBar = false,
+  allowEditing = false,
   plugins = [],
   threads = [],
   onLineClick,
@@ -41,6 +45,7 @@ export default function TranscriptLine({
   onRunCustom,
   onRerunThread,
   onDismissThread,
+  onEditEntry,
 }: Props) {
   const color = speakerColor(entry.speaker)
   const isProvisional = entry.state === 'provisional'
@@ -49,7 +54,43 @@ export default function TranscriptLine({
     fontStyle: isProvisional ? 'italic' : 'normal',
   } as const
 
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (editing && textareaRef.current) {
+      textareaRef.current.focus()
+      textareaRef.current.selectionStart = textareaRef.current.value.length
+    }
+  }, [editing])
+
+  function handleDoubleClick(e: React.MouseEvent) {
+    if (!allowEditing || isProvisional) return
+    e.stopPropagation()
+    setDraft(entry.text)
+    setEditing(true)
+  }
+
+  function commitEdit() {
+    const trimmed = draft.trim()
+    if (trimmed && trimmed !== entry.text) {
+      onEditEntry?.(entry.utterance_id, trimmed)
+    }
+    setEditing(false)
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      commitEdit()
+    } else if (e.key === 'Escape') {
+      setEditing(false)
+    }
+  }
+
   function handleClick(e: React.MouseEvent) {
+    if (editing) return
     onLineClick?.(index, e.shiftKey)
   }
 
@@ -70,12 +111,14 @@ export default function TranscriptLine({
             plugins={plugins}
             onRunPlugin={onRunPlugin}
             onRunCustom={onRunCustom}
+            flipDown={index <= 1}
           />
         )}
         <div
           className="tl-toolbar"
           style={{ background: isSelected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent', borderRadius: 6 }}
           onClick={handleClick}
+          onDoubleClick={handleDoubleClick}
         >
           <span
             className="tl-pill"
@@ -83,7 +126,19 @@ export default function TranscriptLine({
           >
             {entry.speaker}
           </span>
-          <span className="tl-text" style={textStyle}>{entry.text}</span>
+          {editing ? (
+            <textarea
+              ref={textareaRef}
+              className="tl-edit-textarea"
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              onBlur={commitEdit}
+              onKeyDown={handleKeyDown}
+              onClick={e => e.stopPropagation()}
+            />
+          ) : (
+            <span className="tl-text" style={textStyle}>{entry.text}</span>
+          )}
         </div>
         {threadCards}
       </div>
@@ -97,15 +152,29 @@ export default function TranscriptLine({
           plugins={plugins}
           onRunPlugin={onRunPlugin}
           onRunCustom={onRunCustom}
+          flipDown={index <= 1}
         />
       )}
       <div
         className="tl-minimal"
         style={{ background: isSelected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent', borderRadius: 6 }}
         onClick={handleClick}
+        onDoubleClick={handleDoubleClick}
       >
         <div className="tl-speaker-label" style={{ color }}>{entry.speaker}</div>
-        <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
+        {editing ? (
+          <textarea
+            ref={textareaRef}
+            className="tl-edit-textarea"
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onBlur={commitEdit}
+            onKeyDown={handleKeyDown}
+            onClick={e => e.stopPropagation()}
+          />
+        ) : (
+          <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
+        )}
       </div>
       {threadCards}
     </div>

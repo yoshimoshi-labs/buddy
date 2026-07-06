@@ -561,6 +561,7 @@ dependencies = [
  "anyhow",
  "buddy",
  "env_logger",
+ "libc",
  "log",
  "objc2-av-foundation",
  "rfd",

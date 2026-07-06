@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
 
 use serde::Serialize;
@@ -8,7 +9,7 @@ use buddy::{
     models::{self, DownloadEvent},
     plugins::{LineSelection, LLMThread, PluginConfig, ProviderFactory, Sidecar},
     settings::{self, CustomWhisperConfig, EngineChoice, RunningApp, Settings},
-    transcript::{self, upsert_entry, EntryState, SessionFile, TranscriptEntry},
+    transcript::{self, upsert_entry, EntryState, TranscriptEntry},
 };
 
 use crate::state::{load_engine_for_choice, AppState, ModelUiState};
@@ -119,25 +120,10 @@ pub fn start_recording(
     )
     .map_err(|e| e.to_string())?;
 
-    let session_file = SessionFile::create()
-        .map(|sf| {
-            log::info!("Session file: {}", sf.path().display());
-            sf
-        })
-        .map_err(|e| log::error!("Failed to create session file: {e}"))
-        .ok();
-
-    let sidecar = session_file.as_ref().and_then(|sf| {
-        Sidecar::open_or_create(sf.path())
-            .map_err(|e| log::error!("Failed to open sidecar: {e}"))
-            .ok()
-    });
-
     {
         let mut s = state.lock().unwrap();
         s.pipeline = Some(pipeline);
-        s.session_file = session_file;
-        s.sidecar = sidecar;
+        s.sidecar = Some(Sidecar::new_in_memory());
         s.is_recording = true;
     }
 
@@ -150,16 +136,7 @@ pub fn start_recording(
             for entry in transcript_rx {
                 let payload = TranscriptEntryPayload::from(&entry);
                 app_t.emit("transcript-entry", &payload).ok();
-
-                let mut s = state_t.lock().unwrap();
-                if entry.state == EntryState::Confirmed {
-                    if let Some(sf) = &mut s.session_file {
-                        if let Err(e) = sf.write_confirmed(&entry) {
-                            log::error!("session file write failed: {e}");
-                        }
-                    }
-                }
-                upsert_entry(&mut s.entries, entry);
+                upsert_entry(&mut state_t.lock().unwrap().entries, entry);
             }
         })
         .map_err(|e| e.to_string())?;
@@ -216,7 +193,7 @@ pub fn resume_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     let pipeline = {
         let mut s = state.lock().unwrap();
         if !s.is_recording {
@@ -232,18 +209,31 @@ pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), Stri
         p.stop();
     }
 
-    // Flush any remaining provisional entries and close session file
     let mut s = state.lock().unwrap();
-    let entries = s.entries.clone();
-    if let Some(sf) = &mut s.session_file {
-        if let Err(e) = sf.flush_provisionals(&entries) {
-            log::error!("session file flush failed: {e}");
-        }
-    }
-    s.session_file = None;
     s.system_status = buddy::audio::supervisor::SystemAudioStatus::Disabled;
 
-    Ok(())
+    // Auto-export if the setting is enabled
+    if s.settings.auto_export {
+        let text: String = s.entries.iter().map(transcript::format_line).collect();
+        if !text.is_empty() {
+            match transcript::write_to_default_location(&text) {
+                Ok(path) => {
+                    if let Some(ref sidecar) = s.sidecar {
+                        if let Err(e) = Sidecar::write_threads_to(sidecar.threads(), &path) {
+                            log::error!("sidecar write on auto-export failed: {e}");
+                        }
+                    }
+                    return Ok(Some(path.to_string_lossy().to_string()));
+                }
+                Err(e) => {
+                    log::error!("auto-export failed: {e}");
+                    return Err(format!("Auto-export failed: {e}"));
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 #[tauri::command]
@@ -582,9 +572,11 @@ pub fn swap_engine(
 pub async fn export_transcript(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Option<String>, String> {
-    let text: String = {
+    let (text, sidecar_threads) = {
         let s = state.lock().unwrap();
-        s.entries.iter().map(transcript::format_line).collect()
+        let text: String = s.entries.iter().map(transcript::format_line).collect();
+        let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
+        (text, threads)
     };
 
     if text.is_empty() {
@@ -601,6 +593,9 @@ pub async fn export_transcript(
         None => Ok(None),
         Some(fh) => {
             std::fs::write(fh.path(), text.as_bytes()).map_err(|e| e.to_string())?;
+            if let Err(e) = Sidecar::write_threads_to(&sidecar_threads, fh.path()) {
+                log::error!("sidecar write on manual export failed: {e}");
+            }
             Ok(Some(fh.path().to_string_lossy().to_string()))
         }
     }
@@ -608,7 +603,27 @@ pub async fn export_transcript(
 
 #[tauri::command]
 pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
-    state.lock().unwrap().entries.clear();
+    let mut s = state.lock().unwrap();
+    s.entries.clear();
+    s.sidecar = None;
+}
+
+#[tauri::command]
+pub fn edit_entry(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    utterance_id: String,
+    text: String,
+) -> Result<(), String> {
+    let id = utterance_id
+        .parse::<uuid::Uuid>()
+        .map_err(|e| e.to_string())?;
+    let mut s = state.lock().unwrap();
+    if let Some(entry) = s.entries.iter_mut().find(|e| e.utterance_id == id) {
+        entry.text = text;
+        Ok(())
+    } else {
+        Err(format!("Entry not found: {utterance_id}"))
+    }
 }
 
 #[derive(Serialize)]
@@ -679,12 +694,17 @@ pub async fn invoke_plugin(
 
     let (prompt, model, provider_name, plugin_name) = {
         let s = state_arc.lock().unwrap();
+        if s.shutting_down.load(Ordering::SeqCst) {
+            return Err("App is shutting down".to_string());
+        }
 
         if plugin_id == "custom" {
             let custom = custom_prompt.ok_or("custom_prompt is required for plugin_id=\"custom\"")?;
-            let (provider_name, model) = s
-                .plugins
-                .first()
+            let default_id = s.settings.default_plugin_id.as_deref();
+            let plugin = default_id
+                .and_then(|id| s.plugins.iter().find(|p| p.id == id))
+                .or_else(|| s.plugins.first());
+            let (provider_name, model) = plugin
                 .map(|p| (p.provider.clone(), p.model.clone()))
                 .unwrap_or_else(|| ("anthropic".to_string(), "claude-sonnet-4-6".to_string()));
             (custom, model, provider_name, "Custom".to_string())
@@ -727,6 +747,7 @@ pub async fn invoke_plugin(
         selection,
         prompt,
         response,
+        provider: provider_name,
         model,
         timestamp_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -756,6 +777,9 @@ pub async fn rerun_plugin(
 
     let (prompt, model, provider_name, mut thread) = {
         let s = state_arc.lock().unwrap();
+        if s.shutting_down.load(Ordering::SeqCst) {
+            return Err("App is shutting down".to_string());
+        }
         let thread = s
             .sidecar
             .as_ref()
@@ -784,6 +808,7 @@ pub async fn rerun_plugin(
     .map_err(|e| e.to_string())??;
 
     thread.response = response;
+    thread.provider = provider_name;
     thread.timestamp_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

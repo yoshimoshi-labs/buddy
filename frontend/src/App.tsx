@@ -21,6 +21,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen | null>(null)
   const [dark, setDark] = useState(false)
   const [transcriptVariant, setTranscriptVariant] = useState<'toolbar' | 'minimal'>('toolbar')
+  const [allowEditing, setAllowEditing] = useState(false)
   const [recordingPhase, setRecordingPhase] = useState<RecordingPhase>('idle')
   const [toast, setToast] = useState<string | null>(null)
 
@@ -61,10 +62,10 @@ export default function App() {
         ) : (
           <>
             <div style={{ display: screen === 'transcript' ? 'contents' : 'none' }}>
-              <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} />
+              <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} variant={transcriptVariant} allowEditing={allowEditing} />
             </div>
             <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
-              <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} />
+              <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} allowEditing={allowEditing} onSetAllowEditing={setAllowEditing} />
             </div>
           </>
         )}

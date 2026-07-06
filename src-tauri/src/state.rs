@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use buddy::{
@@ -7,7 +8,7 @@ use buddy::{
     models::{self, ModelStatus},
     plugins::{load_plugins, PluginConfig, Sidecar},
     settings::{EngineChoice, Settings},
-    transcript::{SessionFile, TranscriptEntry},
+    transcript::TranscriptEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,10 +42,10 @@ pub struct AppState {
     pub is_recording: bool,
     pub is_paused: bool,
     pub system_status: SystemAudioStatus,
-    pub session_file: Option<SessionFile>,
     pub entries: Vec<TranscriptEntry>,
     pub plugins: Vec<PluginConfig>,
     pub sidecar: Option<Sidecar>,
+    pub shutting_down: Arc<AtomicBool>,
 }
 
 // SAFETY: AppState is always accessed through Arc<Mutex<AppState>>. The cpal::Stream
@@ -142,10 +143,10 @@ impl AppState {
             is_recording: false,
             is_paused: false,
             system_status: SystemAudioStatus::Disabled,
-            session_file: None,
             entries: Vec::new(),
             plugins,
             sidecar: None,
+            shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
 }

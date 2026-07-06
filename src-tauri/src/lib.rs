@@ -1,6 +1,7 @@
 mod commands;
 mod state;
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use commands::*;
@@ -27,6 +28,7 @@ pub fn run() {
             remove_custom_whisper,
             export_transcript,
             reset_transcript,
+            edit_entry,
             open_system_settings,
             check_permissions,
             get_plugins,
@@ -40,21 +42,32 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { .. } => {
                 let state = window.state::<Arc<Mutex<AppState>>>();
-                let (pipeline, entries, mut session_file) = {
+                let (pipeline, entries, auto_export, sidecar_threads) = {
                     let mut s = state.lock().unwrap();
+                    s.shutting_down.store(true, Ordering::SeqCst);
+                    let auto_export = s.settings.auto_export && s.is_recording;
+                    let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
                     s.is_recording = false;
-                    (s.pipeline.take(), s.entries.clone(), s.session_file.take())
+                    s.is_paused = false;
+                    let sidecar = s.sidecar.take();
+                    drop(sidecar);
+                    (s.pipeline.take(), s.entries.clone(), auto_export, threads)
                 };
                 if let Some(p) = pipeline {
                     p.stop();
                 }
-                if let Some(ref mut sf) = session_file {
-                    if let Err(e) = sf.flush_provisionals(&entries) {
-                        log::error!("session file flush on close failed: {e}");
+                if auto_export && !entries.is_empty() {
+                    let text: String = entries.iter().map(buddy::transcript::format_line).collect();
+                    if let Ok(path) = buddy::transcript::write_to_default_location(&text) {
+                        if let Err(e) = buddy::plugins::Sidecar::write_threads_to(&sidecar_threads, &path) {
+                            log::error!("sidecar write on close failed: {e}");
+                        }
                     }
                 }
             }
-            tauri::WindowEvent::Destroyed => std::process::exit(0),
+            // std::process::exit runs C++ static destructors (via __cxa_finalize_ranges),
+            // which triggers ggml_metal_rsets_free → ggml_abort. _exit bypasses all of that.
+            tauri::WindowEvent::Destroyed => unsafe { libc::_exit(0) },
             _ => {}
         })
         .run(tauri::generate_context!())

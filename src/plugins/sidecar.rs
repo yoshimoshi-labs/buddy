@@ -15,6 +15,7 @@ pub struct LLMThread {
     /// Fully rendered prompt sent to the provider.
     pub prompt: String,
     pub response: String,
+    pub provider: String,
     pub model: String,
     pub timestamp_ms: u64,
 }
@@ -25,11 +26,17 @@ struct SidecarFile {
 }
 
 pub struct Sidecar {
-    path: PathBuf,
+    path: Option<PathBuf>,
     threads: Vec<LLMThread>,
 }
 
 impl Sidecar {
+    /// Creates an in-memory sidecar with no backing file.
+    /// Threads accumulate in memory; call `write_threads_to` to persist.
+    pub fn new_in_memory() -> Self {
+        Self { path: None, threads: Vec::new() }
+    }
+
     /// Derives the sidecar path from a transcript path by inserting `.llm` before the extension.
     /// `meeting.txt` → `meeting.llm.json`
     pub fn sidecar_path(transcript_path: &Path) -> PathBuf {
@@ -41,34 +48,31 @@ impl Sidecar {
         parent.join(format!("{stem}.llm.json"))
     }
 
-    /// Opens an existing sidecar or starts with an empty thread list when the file is absent.
-    pub fn open_or_create(transcript_path: &Path) -> anyhow::Result<Self> {
+    /// Writes the given threads to a derived sidecar path next to `transcript_path`.
+    /// No-op if `threads` is empty.
+    pub fn write_threads_to(threads: &[LLMThread], transcript_path: &Path) -> anyhow::Result<()> {
+        if threads.is_empty() {
+            return Ok(());
+        }
         let path = Self::sidecar_path(transcript_path);
-        let threads = if path.exists() {
-            let data = std::fs::read_to_string(&path)?;
-            serde_json::from_str::<SidecarFile>(&data)
-                .map(|f| f.threads)
-                .unwrap_or_else(|e| {
-                    log::warn!("Failed to parse sidecar {}: {e}", path.display());
-                    Vec::new()
-                })
-        } else {
-            Vec::new()
-        };
-        Ok(Self { path, threads })
+        let file = SidecarFile { threads: threads.to_vec() };
+        let json = serde_json::to_string_pretty(&file)?;
+        std::fs::write(&path, json)?;
+        Ok(())
     }
 
     pub fn threads(&self) -> &[LLMThread] {
         &self.threads
     }
 
-    /// Appends a thread to memory and rewrites the whole sidecar file.
+    /// Appends a thread to memory. In-memory sidecars are not flushed to disk here;
+    /// call `write_threads_to` at export time.
     pub fn append(&mut self, thread: LLMThread) -> anyhow::Result<()> {
         self.threads.push(thread);
         self.flush()
     }
 
-    /// Replaces an existing thread (matched by id) and rewrites the file.
+    /// Replaces an existing thread (matched by id).
     /// Returns an error if the id is not found.
     pub fn replace(&mut self, thread: LLMThread) -> anyhow::Result<()> {
         let pos = self
@@ -86,12 +90,14 @@ impl Sidecar {
         self.flush()
     }
 
+    /// Writes to the backing file if one exists; no-op for in-memory sidecars.
     fn flush(&self) -> anyhow::Result<()> {
-        let file = SidecarFile {
-            threads: self.threads.clone(),
+        let Some(ref path) = self.path else {
+            return Ok(());
         };
+        let file = SidecarFile { threads: self.threads.clone() };
         let json = serde_json::to_string_pretty(&file)?;
-        std::fs::write(&self.path, json)?;
+        std::fs::write(path, json)?;
         Ok(())
     }
 }

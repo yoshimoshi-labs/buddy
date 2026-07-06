@@ -48,10 +48,20 @@ impl LLMProvider for GeminiProvider {
             "contents": [{ "parts": [{ "text": prompt }] }]
         });
 
-        let response: GenerateContentResponse = ureq::post(&url)
+        let http_response = ureq::post(&url)
             .set("content-type", "application/json")
             .send_json(body)
-            .context("Gemini API request failed")?
+            .map_err(|e| {
+                // ureq v2 wraps non-2xx in ureq::Error::Status; extract the body for context
+                if let ureq::Error::Status(code, resp) = e {
+                    let body = resp.into_string().unwrap_or_default();
+                    anyhow::anyhow!("Gemini API error {code}: {body}")
+                } else {
+                    anyhow::anyhow!("Gemini API request failed: {e}")
+                }
+            })?;
+
+        let response: GenerateContentResponse = http_response
             .into_json()
             .context("Failed to parse Gemini API response")?;
 

@@ -19,6 +19,7 @@ export interface LLMThread {
   anchor: number
   prompt: string
   response: string
+  provider: string
   model: string
   timestamp_ms: number
 }

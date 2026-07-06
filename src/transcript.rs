@@ -123,6 +123,21 @@ impl SessionFile {
     }
 }
 
+/// Write transcript text to a timestamped file in `~/Documents/Buddy/`.
+/// Returns the path of the written file.
+pub fn write_to_default_location(text: &str) -> anyhow::Result<std::path::PathBuf> {
+    use directories::UserDirs;
+    let docs = UserDirs::new()
+        .and_then(|u| u.document_dir().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let dir = docs.join("Buddy");
+    std::fs::create_dir_all(&dir)?;
+    let filename = Local::now().format("%Y-%m-%d-%H-%M.txt").to_string();
+    let path = dir.join(filename);
+    std::fs::write(&path, text.as_bytes())?;
+    Ok(path)
+}
+
 /// Upsert a `TranscriptEntry` into a list keyed by `utterance_id`.
 /// Returns `true` if a new entry was appended.
 /// A late provisional arriving after a confirmed entry for the same utterance is silently ignored.

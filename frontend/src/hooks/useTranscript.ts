@@ -19,10 +19,11 @@ export interface UseTranscriptReturn {
   autoscroll: boolean
   setAutoscroll: (v: boolean) => void
   startRecording: () => Promise<void>
-  stopRecording: () => Promise<void>
+  stopRecording: () => Promise<string | null>
   togglePause: () => Promise<void>
   resetTranscript: () => Promise<void>
   exportTranscript: () => Promise<string | null>
+  editEntry: (id: string, text: string) => void
 }
 
 export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseTranscriptReturn {
@@ -65,9 +66,10 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
     setAutoscroll(true)
   }, [updatePhase])
 
-  const stopRecording = useCallback(async () => {
-    await invoke('stop_recording')
+  const stopRecording = useCallback(async (): Promise<string | null> => {
+    const exportedPath = await invoke<string | null>('stop_recording')
     updatePhase('idle')
+    return exportedPath
   }, [updatePhase])
 
   const togglePause = useCallback(async () => {
@@ -94,6 +96,11 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
     return await invoke<string | null>('export_transcript')
   }, [])
 
+  const editEntry = useCallback((id: string, text: string) => {
+    setEntries(prev => prev.map(e => e.utterance_id === id ? { ...e, text } : e))
+    invoke('edit_entry', { utteranceId: id, text }).catch(e => console.error('edit_entry failed:', e))
+  }, [])
+
   return {
     entries,
     phase,
@@ -105,5 +112,6 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
     togglePause,
     resetTranscript,
     exportTranscript,
+    editEntry,
   }
 }

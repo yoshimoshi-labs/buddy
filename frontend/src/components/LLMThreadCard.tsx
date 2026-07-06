@@ -34,7 +34,7 @@ export default function LLMThreadCard({ thread, onRerun, onDismiss, rangeLabel }
         <span className="llm-card-dot" />
         <span className="llm-card-plugin">{thread.plugin_name}</span>
         {rangeLabel && <span className="llm-card-range">{rangeLabel}</span>}
-        <span className="llm-card-provider">Anthropic</span>
+        <span className="llm-card-provider">{thread.provider}</span>
         {thread.streaming && <span className="llm-card-spinner" />}
         <div style={{ flex: 1 }} />
         <button className="llm-card-btn" onClick={() => onRerun(thread.id)} title="Re-run">↺</button>

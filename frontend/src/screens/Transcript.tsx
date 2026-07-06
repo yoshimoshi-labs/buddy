@@ -9,9 +9,10 @@ interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
   variant?: 'toolbar' | 'minimal'
+  allowEditing?: boolean
 }
 
-export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar' }: Props) {
+export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar', allowEditing = false }: Props) {
   const {
     entries,
     phase,
@@ -22,6 +23,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     togglePause,
     resetTranscript,
     exportTranscript,
+    editEntry,
   } = useTranscript(onPhaseChange)
 
   const { selection, setSelection, threads, plugins, pluginRender, invokePlugin, rerunThread, dismissThread } = usePlugins()
@@ -97,7 +99,8 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
 
   async function handleStop() {
     try {
-      await stopRecording()
+      const path = await stopRecording()
+      if (path) onToast('Transcript exported.')
     } catch (e) {
       onToast(String(e))
     }
@@ -121,7 +124,16 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
   }
 
   return (
-    <div className="transcript-screen">
+    <div
+      className="transcript-screen"
+      onClick={e => {
+        const target = e.target as HTMLElement
+        if (!target.closest('.tl-toolbar, .tl-minimal') && !target.closest('.fab-bar')) {
+          setSelection(null)
+        }
+      }}
+    >
+      <div className="transcript-body">
       <div
         ref={scrollRef}
         className="transcript-scroll"
@@ -142,15 +154,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
         )}
 
         {hasLines && (
-          <div
-            className="transcript-lines"
-            onClick={e => {
-              if ((e.target as HTMLElement).closest('.tl-toolbar, .tl-minimal') === null &&
-                  (e.target as HTMLElement).closest('.fab-bar') === null) {
-                setSelection(null)
-              }
-            }}
-          >
+          <div className="transcript-lines">
             {entries.map((entry, idx) => {
               const isSelected = selection !== null && idx >= selection.start && idx <= selection.end
               const showActionBar = selection !== null && idx === selection.start
@@ -165,13 +169,15 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
                   index={idx}
                   isSelected={isSelected}
                   showActionBar={showActionBar}
+                  allowEditing={allowEditing}
                   plugins={plugins}
                   threads={lineThreads}
                   onLineClick={handleLineClick}
-                  onRunPlugin={(id) => invokePlugin(id)}
-                  onRunCustom={(p) => invokePlugin('custom', p)}
+                  onRunPlugin={(id) => invokePlugin(id, undefined, onToast)}
+                  onRunCustom={(p) => invokePlugin('custom', p, onToast)}
                   onRerunThread={rerunThread}
                   onDismissThread={dismissThread}
+                  onEditEntry={editEntry}
                 />
               )
             })}
@@ -187,6 +193,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
           onClose={() => setPanelOpen(false)}
         />
       )}
+      </div>
 
       {showFooter && (
         <div className="transcript-footer">

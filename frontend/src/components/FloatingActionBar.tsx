@@ -6,9 +6,10 @@ interface FloatingActionBarProps {
   plugins: PluginConfig[]
   onRunPlugin: (pluginId: string) => void
   onRunCustom: (prompt: string) => void
+  flipDown?: boolean
 }
 
-export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom }: FloatingActionBarProps) {
+export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, flipDown = false }: FloatingActionBarProps) {
   const [customPrompt, setCustomPrompt] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -24,7 +25,7 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom }:
   }
 
   return (
-    <div className="fab-bar">
+    <div className={`fab-bar${flipDown ? ' fab-bar--flip' : ''}`}>
       <span className="fab-accent-dot" />
       <span className="fab-label">Ask an LLM</span>
       <span className="fab-sep" />
