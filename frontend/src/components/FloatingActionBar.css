@@ -66,6 +66,26 @@
   background: var(--hover);
 }
 
+.fab-plugin-btn:focus-visible {
+  outline: none;
+  background: var(--hover);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.fab-copy-btn {
+  color: var(--accent);
+}
+
+.fab-copy-btn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.fab-copy-btn:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .fab-custom-input {
   font: inherit;
   font-size: 12px;

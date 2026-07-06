@@ -99,6 +99,12 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
         return
       }
 
+      if (e.key === 'c' && e.metaKey && selection) {
+        e.preventDefault()
+        navigator.clipboard.writeText(selection.override_text ?? '').then(() => onToast('Copied!'))
+        return
+      }
+
       if (e.key === 'n' && e.metaKey) {
         e.preventDefault()
         // Insert after cursor line, or at end if nothing selected
@@ -299,6 +305,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
                         onDragEnd={() => setDraggingNoteId(null)}
                         onRunPlugin={(id) => invokePlugin(id, undefined, onToast)}
                         onRunCustom={(p) => invokePlugin('custom', p, onToast)}
+                        onCopy={() => navigator.clipboard.writeText(selection?.override_text ?? '').then(() => onToast('Copied!'))}
                       />
                       <NoteZone
                         insertAfterIndex={line.note.insertAfterIndex}
@@ -335,6 +342,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
                       onLineClick={handleLineClick}
                       onRunPlugin={(id) => invokePlugin(id, undefined, onToast)}
                       onRunCustom={(p) => invokePlugin('custom', p, onToast)}
+                      onCopy={() => navigator.clipboard.writeText(selection?.override_text ?? '').then(() => onToast('Copied!'))}
                       onRerunThread={rerunThread}
                       onDismissThread={dismissThread}
                       onEditEntry={editEntry}

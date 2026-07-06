@@ -6,10 +6,11 @@ interface FloatingActionBarProps {
   plugins: PluginConfig[]
   onRunPlugin: (pluginId: string) => void
   onRunCustom: (prompt: string) => void
+  onCopy?: () => void
   flipDown?: boolean
 }
 
-export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, flipDown = false }: FloatingActionBarProps) {
+export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, onCopy, flipDown = false }: FloatingActionBarProps) {
   const [customPrompt, setCustomPrompt] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -19,9 +20,12 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, f
     first?.focus()
   }, [])
 
+  const copyBtnRef = useRef<HTMLButtonElement>(null)
+
   function getFocusableItems(): (HTMLButtonElement | HTMLInputElement)[] {
     const btns = buttonRefs.current.filter((b): b is HTMLButtonElement => b !== null)
-    return inputRef.current ? [...btns, inputRef.current] : btns
+    const copy = copyBtnRef.current ? [copyBtnRef.current] : []
+    return inputRef.current ? [...copy, ...btns, inputRef.current] : [...copy, ...btns]
   }
 
   function handleBarKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -55,6 +59,19 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, f
   return (
     <div className={`fab-bar${flipDown ? ' fab-bar--flip' : ''}`} onKeyDown={handleBarKeyDown}>
       <span className="fab-accent-dot" />
+      {onCopy && (
+        <>
+          <button
+            ref={copyBtnRef}
+            className="fab-plugin-btn fab-copy-btn"
+            onClick={onCopy}
+            title="Copy selected text"
+          >
+            Copy
+          </button>
+          <span className="fab-sep" />
+        </>
+      )}
       <span className="fab-label">Ask an LLM</span>
       <span className="fab-sep" />
       {plugins.map((plugin, i) => (

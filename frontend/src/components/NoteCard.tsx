@@ -21,6 +21,7 @@ interface Props {
   onDragEnd: () => void
   onRunPlugin: (pluginId: string) => void
   onRunCustom: (prompt: string) => void
+  onCopy?: () => void
 }
 
 export default function NoteCard({
@@ -40,6 +41,7 @@ export default function NoteCard({
   onDragEnd,
   onRunPlugin,
   onRunCustom,
+  onCopy,
 }: Props) {
   const [editing, setEditing] = useState(autoFocus)
   const [draft, setDraft] = useState(note.text)
@@ -120,6 +122,7 @@ export default function NoteCard({
         onLineClick={onLineClick}
         onRunPlugin={onRunPlugin}
         onRunCustom={onRunCustom}
+        onCopy={onCopy}
       >
         <div
           className={`nc-toolbar${isDragging ? ' nc-dragging' : ''}`}

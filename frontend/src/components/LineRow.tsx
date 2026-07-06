@@ -10,6 +10,7 @@ interface LineRowProps {
   onLineClick: (lineIndex: number, extend: boolean) => void
   onRunPlugin: (pluginId: string) => void
   onRunCustom: (prompt: string) => void
+  onCopy?: () => void
   children: React.ReactNode
   className?: string
 }
@@ -23,6 +24,7 @@ export default function LineRow({
   onLineClick,
   onRunPlugin,
   onRunCustom,
+  onCopy,
   children,
   className = '',
 }: LineRowProps) {
@@ -35,6 +37,7 @@ export default function LineRow({
           plugins={plugins}
           onRunPlugin={onRunPlugin}
           onRunCustom={onRunCustom}
+          onCopy={onCopy}
           flipDown={flipDown}
         />
       )}

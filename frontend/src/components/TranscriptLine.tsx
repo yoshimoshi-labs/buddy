@@ -17,6 +17,7 @@ interface Props {
   onLineClick?: (lineIndex: number, extend: boolean) => void
   onRunPlugin?: (pluginId: string) => void
   onRunCustom?: (prompt: string) => void
+  onCopy?: () => void
   onRerunThread?: (id: string) => void
   onDismissThread?: (id: string) => void
   onEditEntry?: (id: string, text: string) => void
@@ -43,6 +44,7 @@ export default function TranscriptLine({
   onLineClick,
   onRunPlugin,
   onRunCustom,
+  onCopy,
   onRerunThread,
   onDismissThread,
   onEditEntry,
@@ -150,6 +152,7 @@ export default function TranscriptLine({
         onLineClick={onLineClick ?? (() => {})}
         onRunPlugin={onRunPlugin ?? (() => {})}
         onRunCustom={onRunCustom ?? (() => {})}
+        onCopy={onCopy}
       >
         {content}
       </LineRow>
