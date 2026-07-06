@@ -1,0 +1,149 @@
+.nc-wrapper {
+  position: relative;
+}
+
+.nc-toolbar,
+.nc-minimal {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 7px 0;
+  border-radius: 6px;
+  cursor: default;
+  transition: background 0.12s;
+  animation: budfade 0.18s ease;
+  position: relative;
+}
+
+.nc-minimal {
+  align-items: flex-start;
+  padding: 9px 0;
+}
+
+.nc-dragging {
+  opacity: 0.4;
+}
+
+/* Drag handle — sits in the left padding (outside pill alignment) */
+.nc-drag-handle {
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  color: var(--subtext);
+  opacity: 0;
+  cursor: grab;
+  user-select: none;
+  transition: opacity 0.12s;
+  line-height: 1;
+}
+
+.nc-toolbar:hover .nc-drag-handle,
+.nc-minimal:hover .nc-drag-handle {
+  opacity: 0.4;
+}
+
+.nc-drag-handle:hover {
+  opacity: 0.8 !important;
+}
+
+/* Note pill (toolbar variant) — same width as .tl-pill */
+.nc-pill {
+  flex: 0 0 60px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 3px 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, #ff9f0a 18%, transparent);
+  color: #ff9f0a;
+}
+
+/* Note label (minimal variant) */
+.nc-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #ff9f0a;
+  margin-bottom: 3px;
+}
+
+/* Text display */
+.nc-text {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  flex: 1;
+}
+
+.nc-text-minimal {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.nc-placeholder {
+  color: var(--subtext);
+  opacity: 0.5;
+  font-style: italic;
+}
+
+/* Minimal body layout */
+.nc-minimal-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Textarea */
+.nc-textarea {
+  flex: 1;
+  width: 100%;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  background: color-mix(in srgb, #ff9f0a 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, #ff9f0a 35%, transparent);
+  border-radius: 5px;
+  padding: 2px 6px;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  overflow: hidden;
+  min-height: 1.5em;
+  field-sizing: content;
+}
+
+.nc-textarea--minimal {
+  font-size: 16px;
+}
+
+/* Delete button */
+.nc-delete {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--subtext);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.1s;
+  align-self: center;
+}
+
+.nc-toolbar:hover .nc-delete,
+.nc-minimal:hover .nc-delete {
+  opacity: 0.5;
+}
+
+.nc-delete:hover {
+  opacity: 1 !important;
+  background: color-mix(in srgb, #ff453a 15%, transparent);
+  color: #ff453a;
+}

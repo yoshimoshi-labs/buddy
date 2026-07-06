@@ -2,19 +2,19 @@ import { useState, useRef, useEffect } from 'react'
 import './TranscriptLine.css'
 import type { TranscriptEntry } from '../hooks/useTranscript'
 import type { ActiveThread, PluginConfig } from '../plugins/types'
-import FloatingActionBar from './FloatingActionBar'
+import LineRow from './LineRow'
 import LLMThreadCard from './LLMThreadCard'
 
 interface Props {
   entry: TranscriptEntry
   variant: 'toolbar' | 'minimal'
-  index: number
+  lineIndex: number
   isSelected?: boolean
   showActionBar?: boolean
   allowEditing?: boolean
   plugins?: PluginConfig[]
   threads?: ActiveThread[]
-  onLineClick?: (index: number, extend: boolean) => void
+  onLineClick?: (lineIndex: number, extend: boolean) => void
   onRunPlugin?: (pluginId: string) => void
   onRunCustom?: (prompt: string) => void
   onRerunThread?: (id: string) => void
@@ -34,7 +34,7 @@ function speakerColor(speaker: string): string {
 export default function TranscriptLine({
   entry,
   variant,
-  index,
+  lineIndex,
   isSelected = false,
   showActionBar = false,
   allowEditing = false,
@@ -89,11 +89,6 @@ export default function TranscriptLine({
     }
   }
 
-  function handleClick(e: React.MouseEvent) {
-    if (editing) return
-    onLineClick?.(index, e.shiftKey)
-  }
-
   const threadCards = threads.map(t => (
     <LLMThreadCard
       key={t.id}
@@ -103,80 +98,62 @@ export default function TranscriptLine({
     />
   ))
 
-  if (variant === 'toolbar') {
-    return (
-      <div className="tl-toolbar-wrapper" style={{ position: 'relative' }}>
-        {showActionBar && onRunPlugin && onRunCustom && (
-          <FloatingActionBar
-            plugins={plugins}
-            onRunPlugin={onRunPlugin}
-            onRunCustom={onRunCustom}
-            flipDown={index <= 1}
-          />
-        )}
-        <div
-          className="tl-toolbar"
-          style={{ background: isSelected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent', borderRadius: 6 }}
-          onClick={handleClick}
-          onDoubleClick={handleDoubleClick}
-        >
-          <span
-            className="tl-pill"
-            style={{ background: color + '22', color }}
-          >
-            {entry.speaker}
-          </span>
-          {editing ? (
-            <textarea
-              ref={textareaRef}
-              className="tl-edit-textarea"
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              onBlur={commitEdit}
-              onKeyDown={handleKeyDown}
-              onClick={e => e.stopPropagation()}
-            />
-          ) : (
-            <span className="tl-text" style={textStyle}>{entry.text}</span>
-          )}
-        </div>
-        {threadCards}
-      </div>
-    )
-  }
+  const content = variant === 'toolbar' ? (
+    <div
+      className="tl-toolbar"
+      onDoubleClick={handleDoubleClick}
+    >
+      <span className="tl-pill" style={{ background: color + '22', color }}>
+        {entry.speaker}
+      </span>
+      {editing ? (
+        <textarea
+          ref={textareaRef}
+          className="tl-edit-textarea"
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={commitEdit}
+          onKeyDown={handleKeyDown}
+          onClick={e => e.stopPropagation()}
+        />
+      ) : (
+        <span className="tl-text" style={textStyle}>{entry.text}</span>
+      )}
+    </div>
+  ) : (
+    <div className="tl-minimal" onDoubleClick={handleDoubleClick}>
+      <div className="tl-speaker-label" style={{ color }}>{entry.speaker}</div>
+      {editing ? (
+        <textarea
+          ref={textareaRef}
+          className="tl-edit-textarea"
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={commitEdit}
+          onKeyDown={handleKeyDown}
+          onClick={e => e.stopPropagation()}
+        />
+      ) : (
+        <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
+      )}
+    </div>
+  )
 
   return (
-    <div className="tl-minimal-wrapper" style={{ position: 'relative' }}>
-      {showActionBar && onRunPlugin && onRunCustom && (
-        <FloatingActionBar
-          plugins={plugins}
-          onRunPlugin={onRunPlugin}
-          onRunCustom={onRunCustom}
-          flipDown={index <= 1}
-        />
-      )}
-      <div
-        className="tl-minimal"
-        style={{ background: isSelected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent', borderRadius: 6 }}
-        onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
+    <>
+      <LineRow
+        lineIndex={lineIndex}
+        isSelected={isSelected}
+        showActionBar={showActionBar}
+        plugins={plugins}
+        flipDown={lineIndex <= 1}
+        onLineClick={onLineClick ?? (() => {})}
+        onRunPlugin={onRunPlugin ?? (() => {})}
+        onRunCustom={onRunCustom ?? (() => {})}
       >
-        <div className="tl-speaker-label" style={{ color }}>{entry.speaker}</div>
-        {editing ? (
-          <textarea
-            ref={textareaRef}
-            className="tl-edit-textarea"
-            value={draft}
-            onChange={e => setDraft(e.target.value)}
-            onBlur={commitEdit}
-            onKeyDown={handleKeyDown}
-            onClick={e => e.stopPropagation()}
-          />
-        ) : (
-          <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
-        )}
-      </div>
+        {content}
+      </LineRow>
       {threadCards}
-    </div>
+    </>
   )
 }

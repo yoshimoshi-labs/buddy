@@ -27,6 +27,7 @@ pub fn run() {
             save_custom_whisper,
             remove_custom_whisper,
             export_transcript,
+            export_transcript_with_notes,
             reset_transcript,
             edit_entry,
             open_system_settings,

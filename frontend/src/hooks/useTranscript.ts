@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -10,10 +10,22 @@ export interface TranscriptEntry {
   timestamp_ms: number
 }
 
+export interface NoteEntry {
+  id: string
+  text: string
+  insertAfterIndex: number  // -1 = before all entries
+}
+
+export type Line =
+  | { kind: 'transcript'; id: string; entry: TranscriptEntry; entryIndex: number }
+  | { kind: 'note'; id: string; note: NoteEntry }
+
 export type RecordingPhase = 'idle' | 'recording' | 'paused'
 
 export interface UseTranscriptReturn {
   entries: TranscriptEntry[]
+  notes: NoteEntry[]
+  lines: Line[]
   phase: RecordingPhase
   audioStatus: string
   autoscroll: boolean
@@ -24,10 +36,15 @@ export interface UseTranscriptReturn {
   resetTranscript: () => Promise<void>
   exportTranscript: () => Promise<string | null>
   editEntry: (id: string, text: string) => void
+  addNote: (insertAfterIndex: number) => string
+  updateNote: (id: string, text: string) => void
+  deleteNote: (id: string) => void
+  moveNote: (id: string, newInsertAfterIndex: number) => void
 }
 
 export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseTranscriptReturn {
   const [entries, setEntries] = useState<TranscriptEntry[]>([])
+  const [notes, setNotes] = useState<NoteEntry[]>([])
   const [phase, setPhase] = useState<RecordingPhase>('idle')
   const [audioStatus, setAudioStatus] = useState('disabled')
   const [autoscroll, setAutoscroll] = useState(true)
@@ -88,13 +105,48 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
   const resetTranscript = useCallback(async () => {
     await invoke('reset_transcript')
     setEntries([])
+    setNotes([])
     setAutoscroll(true)
     updatePhase('idle')
   }, [updatePhase])
 
   const exportTranscript = useCallback(async () => {
-    return await invoke<string | null>('export_transcript')
+    return await invoke<string | null>('export_transcript_with_notes', {
+      notes: notes.map(n => ({ insertAfterIndex: n.insertAfterIndex, text: n.text })),
+    })
+  }, [notes])
+
+  const addNote = useCallback((insertAfterIndex: number): string => {
+    const id = crypto.randomUUID()
+    setNotes(prev => [...prev, { id, text: '', insertAfterIndex }])
+    return id
   }, [])
+
+  const updateNote = useCallback((id: string, text: string) => {
+    setNotes(prev => prev.map(n => n.id === id ? { ...n, text } : n))
+  }, [])
+
+  const deleteNote = useCallback((id: string) => {
+    setNotes(prev => prev.filter(n => n.id !== id))
+  }, [])
+
+  const moveNote = useCallback((id: string, newInsertAfterIndex: number) => {
+    setNotes(prev => prev.map(n => n.id === id ? { ...n, insertAfterIndex: newInsertAfterIndex } : n))
+  }, [])
+
+  const lines = useMemo<Line[]>(() => {
+    const result: Line[] = []
+    for (const note of notes.filter(n => n.insertAfterIndex < 0)) {
+      result.push({ kind: 'note', id: note.id, note })
+    }
+    for (let i = 0; i < entries.length; i++) {
+      result.push({ kind: 'transcript', id: entries[i].utterance_id, entry: entries[i], entryIndex: i })
+      for (const note of notes.filter(n => n.insertAfterIndex === i)) {
+        result.push({ kind: 'note', id: note.id, note })
+      }
+    }
+    return result
+  }, [entries, notes])
 
   const editEntry = useCallback((id: string, text: string) => {
     setEntries(prev => prev.map(e => e.utterance_id === id ? { ...e, text } : e))
@@ -103,6 +155,8 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
 
   return {
     entries,
+    notes,
+    lines,
     phase,
     audioStatus,
     autoscroll,
@@ -113,5 +167,9 @@ export function useTranscript(onPhaseChange?: (p: RecordingPhase) => void): UseT
     resetTranscript,
     exportTranscript,
     editEntry,
+    addNote,
+    updateNote,
+    deleteNote,
+    moveNote,
   }
 }

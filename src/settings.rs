@@ -57,10 +57,18 @@ pub struct Settings {
     pub auto_export: bool,
     #[serde(default)]
     pub default_plugin_id: Option<String>,
+    #[serde(default)]
+    pub allow_editing: bool,
+    #[serde(default = "default_transcript_variant")]
+    pub transcript_variant: String,
 }
 
 fn default_plugin_render() -> String {
     "inline".to_string()
+}
+
+fn default_transcript_variant() -> String {
+    "toolbar".to_string()
 }
 
 impl Default for Settings {
@@ -78,6 +86,8 @@ impl Default for Settings {
             plugin_render: default_plugin_render(),
             auto_export: false,
             default_plugin_id: None,
+            allow_editing: false,
+            transcript_variant: default_transcript_variant(),
         }
     }
 }

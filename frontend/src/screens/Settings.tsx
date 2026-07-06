@@ -35,6 +35,8 @@ interface SettingsData {
   plugin_render: string
   auto_export: boolean
   default_plugin_id: string | null
+  allow_editing: boolean
+  transcript_variant: string
 }
 
 interface PluginConfig {
@@ -696,7 +698,15 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
             <select
               className="storage-select"
               value={transcriptVariant}
-              onChange={e => onSetVariant(e.target.value as 'toolbar' | 'minimal')}
+              onChange={async e => {
+                const v = e.target.value as 'toolbar' | 'minimal'
+                onSetVariant(v)
+                if (settings) {
+                  const updated = { ...settings, transcript_variant: v }
+                  await invoke('save_settings', { newSettings: updated }).catch(() => {})
+                  setSettings(updated)
+                }
+              }}
             >
               <option value="toolbar">Toolbar</option>
               <option value="minimal">Minimal</option>
@@ -712,7 +722,15 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
               className={`toggle-switch${allowEditing ? ' toggle-switch--on' : ''}`}
               role="switch"
               aria-checked={allowEditing}
-              onClick={() => onSetAllowEditing(!allowEditing)}
+              onClick={async () => {
+                const next = !allowEditing
+                onSetAllowEditing(next)
+                if (settings) {
+                  const updated = { ...settings, allow_editing: next }
+                  await invoke('save_settings', { newSettings: updated }).catch(() => {})
+                  setSettings(updated)
+                }
+              }}
             />
           </div>
         </section>

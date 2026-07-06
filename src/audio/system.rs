@@ -30,7 +30,7 @@ pub fn parse_pcm_bytes(leftover: &mut Vec<u8>, new_bytes: &[u8]) -> Vec<f32> {
 }
 
 pub struct SystemCapture {
-    child: Child,
+    child: Option<Child>,
     reader_thread: Option<thread::JoinHandle<()>>,
     stderr_thread: Option<thread::JoinHandle<()>>,
 }
@@ -68,7 +68,7 @@ impl SystemCapture {
 
         Ok((
             Self {
-                child,
+                child: Some(child),
                 reader_thread: Some(reader_thread),
                 stderr_thread: Some(stderr_thread),
             },
@@ -77,16 +77,29 @@ impl SystemCapture {
     }
 
     pub fn stop(mut self) {
-        let pid = self.child.id() as libc::pid_t;
-        // SIGTERM lets the Swift helper flush and exit cleanly.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        let _ = self.child.wait();
+        self.kill_child();
         if let Some(t) = self.reader_thread.take() {
             let _ = t.join();
         }
         if let Some(t) = self.stderr_thread.take() {
             let _ = t.join();
         }
+    }
+
+    fn kill_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let pid = child.id() as libc::pid_t;
+            // SIGTERM lets the Swift helper flush and exit cleanly.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for SystemCapture {
+    fn drop(&mut self) {
+        // Reached only if stop() was never called (crash, dev restart, etc.).
+        self.kill_child();
     }
 }
 

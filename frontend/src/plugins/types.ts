@@ -9,6 +9,7 @@ export interface PluginConfig {
 export interface LineSelection {
   start: number
   end: number
+  override_text?: string
 }
 
 export interface LLMThread {

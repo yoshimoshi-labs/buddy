@@ -14,15 +14,18 @@ use serde::{Deserialize, Serialize};
 pub struct LineSelection {
     pub start: usize,
     pub end: usize,
+    /// When set, used as the selection text instead of fetching entries by index.
+    #[serde(default)]
+    pub override_text: Option<String>,
 }
 
 impl LineSelection {
     pub fn single(idx: usize) -> Self {
-        Self { start: idx, end: idx }
+        Self { start: idx, end: idx, override_text: None }
     }
 
     pub fn all(len: usize) -> Self {
-        Self { start: 0, end: len.saturating_sub(1) }
+        Self { start: 0, end: len.saturating_sub(1), override_text: None }
     }
 }
 

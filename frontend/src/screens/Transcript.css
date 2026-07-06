@@ -28,6 +28,82 @@
   gap: 1px;
 }
 
+.transcript-entry-group {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Note insertion / drop zone */
+.note-zone {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  cursor: default;
+}
+
+.note-zone::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--border);
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+
+.note-zone:hover::before {
+  opacity: 0.5;
+}
+
+.note-zone-add {
+  background: none;
+  border: none;
+  color: var(--subtext);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.1s, color 0.1s;
+  position: relative;
+  z-index: 1;
+  margin-left: -4px;
+}
+
+.note-zone:hover .note-zone-add {
+  opacity: 0.5;
+}
+
+.note-zone-add:hover {
+  opacity: 1 !important;
+  background: color-mix(in srgb, #ff9f0a 20%, transparent);
+  color: #ff9f0a;
+}
+
+/* Drop target state */
+.note-zone--drag {
+  height: 20px;
+}
+
+.note-zone--active::before {
+  opacity: 1 !important;
+  background: #ff9f0a;
+  height: 2px;
+}
+
+.note-zone-line {
+  display: none;
+}
+
 /* ── Empty state ── */
 .transcript-empty {
   height: 100%;

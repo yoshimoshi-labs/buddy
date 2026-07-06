@@ -26,8 +26,12 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
 
   useEffect(() => {
-    invoke<{ onboarding_complete: boolean }>('get_settings')
-      .then(s => setScreen(s.onboarding_complete ? 'transcript' : 'onboarding'))
+    invoke<{ onboarding_complete: boolean; allow_editing: boolean; transcript_variant: string }>('get_settings')
+      .then(s => {
+        setScreen(s.onboarding_complete ? 'transcript' : 'onboarding')
+        setAllowEditing(s.allow_editing ?? false)
+        setTranscriptVariant((s.transcript_variant as 'toolbar' | 'minimal') ?? 'toolbar')
+      })
       .catch(() => setScreen('transcript'))
   }, [])
 

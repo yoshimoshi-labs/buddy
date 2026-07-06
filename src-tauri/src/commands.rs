@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use buddy::{
@@ -601,6 +601,65 @@ pub async fn export_transcript(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteArg {
+    pub insert_after_index: i64,
+    pub text: String,
+}
+
+#[tauri::command]
+pub async fn export_transcript_with_notes(
+    state: State<'_, Arc<Mutex<AppState>>>,
+    notes: Vec<NoteArg>,
+) -> Result<Option<String>, String> {
+    let (entries, sidecar_threads) = {
+        let s = state.lock().unwrap();
+        let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
+        (s.entries.clone(), threads)
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+
+    for note in notes.iter().filter(|n| n.insert_after_index < 0) {
+        if !note.text.is_empty() {
+            lines.push(format!("[note] {}\n", note.text));
+        }
+    }
+
+    for (idx, entry) in entries.iter().enumerate() {
+        lines.push(transcript::format_line(entry));
+        for note in notes.iter().filter(|n| n.insert_after_index == idx as i64) {
+            if !note.text.is_empty() {
+                lines.push(format!("[note] {}\n", note.text));
+            }
+        }
+    }
+
+    let text: String = lines.concat();
+
+    if text.is_empty() {
+        return Ok(None);
+    }
+
+    let handle = rfd::AsyncFileDialog::new()
+        .add_filter("Text", &["txt"])
+        .set_file_name("transcript.txt")
+        .save_file()
+        .await;
+
+    match handle {
+        None => Ok(None),
+        Some(fh) => {
+            std::fs::write(fh.path(), text.as_bytes()).map_err(|e| e.to_string())?;
+            if let Err(e) = Sidecar::write_threads_to(&sidecar_threads, fh.path()) {
+                log::error!("sidecar write on manual export failed: {e}");
+            }
+            Ok(Some(fh.path().to_string_lossy().to_string()))
+        }
+    }
+}
+
 #[tauri::command]
 pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
     let mut s = state.lock().unwrap();
@@ -716,10 +775,15 @@ pub async fn invoke_plugin(
                 .ok_or_else(|| format!("Plugin not found: {plugin_id}"))?
                 .clone();
 
-            let start = selection.start.min(s.entries.len().saturating_sub(1));
-            let end = selection.end.min(s.entries.len().saturating_sub(1));
-            let selection_text: String =
-                s.entries[start..=end].iter().map(transcript::format_line).collect();
+            let selection_text = if let Some(ref override_text) = selection.override_text {
+                override_text.clone()
+            } else if s.entries.is_empty() {
+                String::new()
+            } else {
+                let start = selection.start.min(s.entries.len() - 1);
+                let end = selection.end.min(s.entries.len() - 1);
+                s.entries[start..=end].iter().map(transcript::format_line).collect()
+            };
 
             let prompt = plugin.template.replace("{{selection}}", &selection_text);
             (prompt, plugin.model.clone(), plugin.provider.clone(), plugin.name.clone())
