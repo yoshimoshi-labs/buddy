@@ -1,6 +1,8 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::models::{ModelId, DEFAULT_MODEL_ID};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct CustomWhisperConfig {
     pub repo: String,
@@ -12,40 +14,47 @@ pub struct CustomWhisperConfig {
     pub size_hint: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub enum EngineChoice {
-    WhisperTiny,
-    WhisperBase,
-    WhisperLargeV3Turbo,
-    MoonshineTiny,
-    CustomWhisper,
+/// Legacy marker: pre-registry settings stored `confirmed_engine = "CustomWhisper"`.
+/// `normalize()` resolves it to the first custom model's real id.
+const LEGACY_CUSTOM_SENTINEL: &str = "CustomWhisper";
+
+fn default_model_id() -> ModelId {
+    ModelId::from(DEFAULT_MODEL_ID)
 }
 
-impl Default for EngineChoice {
-    fn default() -> Self {
-        EngineChoice::WhisperLargeV3Turbo
-    }
-}
-
-impl std::fmt::Display for EngineChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            EngineChoice::WhisperTiny => write!(f, "Whisper Tiny"),
-            EngineChoice::WhisperBase => write!(f, "Whisper Base"),
-            EngineChoice::WhisperLargeV3Turbo => write!(f, "Whisper large-v3-turbo"),
-            EngineChoice::MoonshineTiny => write!(f, "Moonshine Tiny"),
-            EngineChoice::CustomWhisper => write!(f, "Custom Whisper"),
-        }
-    }
+/// Accepts either a new-style model id ("whisper-tiny") or a legacy
+/// `EngineChoice` variant name ("WhisperTiny") and maps it to a `ModelId`.
+fn de_model_id<'de, D>(deserializer: D) -> Result<ModelId, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    let id = match raw.as_str() {
+        "WhisperTiny" => "whisper-tiny".to_string(),
+        "WhisperBase" => "whisper-base".to_string(),
+        "WhisperLargeV3Turbo" => "whisper-large-v3-turbo".to_string(),
+        "MoonshineTiny" => "moonshine-tiny".to_string(),
+        _ => raw, // includes the CustomWhisper sentinel, resolved in normalize()
+    };
+    Ok(ModelId::new(id))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub selected_apps: Vec<String>,
-    pub confirmed_engine: EngineChoice,
+    #[serde(
+        default = "default_model_id",
+        alias = "confirmed_engine",
+        deserialize_with = "de_model_id"
+    )]
+    pub confirmed_model: ModelId,
     #[serde(default)]
     pub onboarding_complete: bool,
+    /// User-defined whisper models, shown in the registry after the builtins.
     #[serde(default)]
+    pub custom_models: Vec<CustomWhisperConfig>,
+    /// Legacy single-custom-model field; folded into `custom_models` by `normalize()`.
+    #[serde(default, skip_serializing)]
     pub custom_whisper: Option<CustomWhisperConfig>,
     #[serde(default)]
     pub anthropic_api_key: Option<String>,
@@ -82,8 +91,9 @@ impl Default for Settings {
                 "com.google.Chrome".to_string(),
                 "us.zoom.xos".to_string(),
             ],
-            confirmed_engine: EngineChoice::default(),
+            confirmed_model: default_model_id(),
             onboarding_complete: false,
+            custom_models: Vec::new(),
             custom_whisper: None,
             anthropic_api_key: None,
             google_gemini_api_key: None,
@@ -101,8 +111,32 @@ impl Default for Settings {
 const APP_NAME: &str = "buddy";
 const CONFIG_NAME: &str = "settings";
 
+impl Settings {
+    /// Resolves legacy fields after deserialization: folds the old single
+    /// `custom_whisper` entry into `custom_models` and maps a legacy
+    /// "CustomWhisper" confirmed engine to that entry's real id.
+    pub fn normalize(&mut self) {
+        if let Some(cfg) = self.custom_whisper.take() {
+            let id = crate::models::custom_model_id(&cfg);
+            if !self.custom_models.iter().any(|c| crate::models::custom_model_id(c) == id) {
+                self.custom_models.push(cfg);
+            }
+        }
+
+        if self.confirmed_model.as_str() == LEGACY_CUSTOM_SENTINEL {
+            self.confirmed_model = self
+                .custom_models
+                .first()
+                .map(crate::models::custom_model_id)
+                .unwrap_or_else(default_model_id);
+        }
+    }
+}
+
 pub fn load() -> Settings {
-    confy::load(APP_NAME, CONFIG_NAME).unwrap_or_default()
+    let mut settings: Settings = confy::load(APP_NAME, CONFIG_NAME).unwrap_or_default();
+    settings.normalize();
+    settings
 }
 
 pub fn save(settings: &Settings) -> Result<()> {
@@ -184,22 +218,77 @@ mod tests {
     fn settings_round_trip_serde() {
         let original = Settings {
             selected_apps: vec!["com.example.App".to_string()],
-            confirmed_engine: EngineChoice::WhisperBase,
+            confirmed_model: ModelId::from("whisper-base"),
             ..Default::default()
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.selected_apps, original.selected_apps);
-        assert_eq!(restored.confirmed_engine, original.confirmed_engine);
+        assert_eq!(restored.confirmed_model, original.confirmed_model);
     }
 
     #[test]
     fn default_settings_are_sane() {
         let s = Settings::default();
         assert!(!s.selected_apps.is_empty(), "default must include at least one app");
-        assert_eq!(s.confirmed_engine, EngineChoice::WhisperLargeV3Turbo);
+        assert_eq!(s.confirmed_model.as_str(), "whisper-large-v3-turbo");
         assert!(!s.onboarding_complete, "onboarding must not be complete by default");
         assert_eq!(s.plugin_render, "inline");
+    }
+
+    #[test]
+    fn legacy_toml_migrates_builtin_engine_choice() {
+        // A settings.toml written by the pre-registry app.
+        let old = r#"
+            selected_apps = ["com.google.Chrome"]
+            confirmed_engine = "WhisperTiny"
+            onboarding_complete = true
+        "#;
+        let mut s: Settings = toml::from_str(old).unwrap();
+        s.normalize();
+        assert_eq!(s.confirmed_model.as_str(), "whisper-tiny");
+        assert!(s.onboarding_complete);
+
+        // Re-serializing writes the new field; reading it back round-trips.
+        let new_toml = toml::to_string(&s).unwrap();
+        assert!(new_toml.contains("confirmed_model"));
+        assert!(!new_toml.contains("confirmed_engine"));
+        let mut restored: Settings = toml::from_str(&new_toml).unwrap();
+        restored.normalize();
+        assert_eq!(restored.confirmed_model, s.confirmed_model);
+    }
+
+    #[test]
+    fn legacy_toml_migrates_custom_whisper() {
+        let old = r#"
+            selected_apps = []
+            confirmed_engine = "CustomWhisper"
+
+            [custom_whisper]
+            repo = "ggerganov/whisper.cpp"
+            file = "ggml-small.bin"
+            label = "Whisper Small"
+        "#;
+        let mut s: Settings = toml::from_str(old).unwrap();
+        s.normalize();
+        assert_eq!(s.custom_models.len(), 1);
+        assert_eq!(s.custom_models[0].label, "Whisper Small");
+        assert_eq!(
+            s.confirmed_model,
+            crate::models::custom_model_id(&s.custom_models[0])
+        );
+        assert!(s.custom_whisper.is_none(), "legacy field must be drained");
+    }
+
+    #[test]
+    fn legacy_custom_engine_without_config_falls_back_to_default() {
+        let old = r#"
+            selected_apps = []
+            confirmed_engine = "CustomWhisper"
+        "#;
+        let mut s: Settings = toml::from_str(old).unwrap();
+        s.normalize();
+        assert_eq!(s.confirmed_model.as_str(), DEFAULT_MODEL_ID);
     }
 
     #[test]

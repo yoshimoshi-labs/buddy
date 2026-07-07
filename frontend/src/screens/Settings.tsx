@@ -4,8 +4,6 @@ import { listen } from '@tauri-apps/api/event'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import './Settings.css'
 
-type EngineChoice = 'WhisperTiny' | 'WhisperBase' | 'WhisperLargeV3Turbo' | 'MoonshineTiny' | 'CustomWhisper'
-
 interface ModelUiState {
   status: 'ready' | 'needs_download' | 'downloading' | 'error'
   files_done?: number
@@ -15,9 +13,12 @@ interface ModelUiState {
 }
 
 interface ModelStateEntry {
-  choice: EngineChoice
-  state: ModelUiState
+  id: string
+  display: string
+  params: string | null
   size_hint: string
+  source: 'builtin' | 'custom'
+  state: ModelUiState
 }
 
 interface PermissionStatus {
@@ -25,11 +26,19 @@ interface PermissionStatus {
   screen_recording: boolean
 }
 
+interface CustomModelConfig {
+  repo: string
+  file: string
+  label: string
+  params?: string | null
+  size_hint?: string | null
+}
+
 interface SettingsData {
   selected_apps: string[]
-  confirmed_engine: EngineChoice
+  confirmed_model: string
   onboarding_complete: boolean
-  custom_whisper?: { repo: string; file: string; label: string; params?: string; size_hint?: string }
+  custom_models: CustomModelConfig[]
   anthropic_api_key?: string | null
   google_gemini_api_key?: string | null
   openai_api_key?: string | null
@@ -52,14 +61,6 @@ interface PluginConfig {
 interface RunningApp {
   bundle_id: string
   name: string
-}
-
-const MODEL_META: Record<EngineChoice, { name: string; params: string }> = {
-  WhisperTiny: { name: 'Whisper Tiny', params: '39M params' },
-  WhisperBase: { name: 'Whisper Base', params: '74M params' },
-  WhisperLargeV3Turbo: { name: 'Whisper Large v3 Turbo', params: '809M params' },
-  MoonshineTiny: { name: 'Moonshine Tiny', params: '27M params' },
-  CustomWhisper: { name: 'Custom Whisper', params: 'custom' },
 }
 
 interface Props {
@@ -117,33 +118,33 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
 
   useEffect(() => {
     const unlistenProgress = listen<{
-      choice: EngineChoice
+      model_id: string
       files_done: number
       total: number
       current_file: string
     }>('model-progress', (event) => {
-      const { choice, files_done, total, current_file } = event.payload
+      const { model_id, files_done, total, current_file } = event.payload
       setModelStates(prev =>
         prev.map(m =>
-          m.choice === choice
+          m.id === model_id
             ? { ...m, state: { status: 'downloading', files_done, total, current: current_file } }
             : m
         )
       )
     })
 
-    const unlistenReady = listen<{ choice: EngineChoice }>('model-ready', (event) => {
+    const unlistenReady = listen<{ model_id: string }>('model-ready', (event) => {
       setModelStates(prev =>
         prev.map(m =>
-          m.choice === event.payload.choice ? { ...m, state: { status: 'ready' } } : m
+          m.id === event.payload.model_id ? { ...m, state: { status: 'ready' } } : m
         )
       )
     })
 
-    const unlistenError = listen<{ choice: EngineChoice; message: string }>('model-error', (event) => {
+    const unlistenError = listen<{ model_id: string; message: string }>('model-error', (event) => {
       setModelStates(prev =>
         prev.map(m =>
-          m.choice === event.payload.choice
+          m.id === event.payload.model_id
             ? { ...m, state: { status: 'error', message: event.payload.message } }
             : m
         )
@@ -167,27 +168,27 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     })
   }
 
-  async function handleDownload(choice: EngineChoice) {
+  async function handleDownload(modelId: string) {
     setModelStates(prev =>
       prev.map(m =>
-        m.choice === choice ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m
+        m.id === modelId ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m
       )
     )
     try {
-      await invoke('download_model', { choice })
+      await invoke('download_model', { modelId })
     } catch (e) {
       setModelStates(prev =>
-        prev.map(m => m.choice === choice ? { ...m, state: { status: 'needs_download' } } : m)
+        prev.map(m => m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m)
       )
       onToast(String(e))
     }
   }
 
-  async function handleDelete(choice: EngineChoice) {
+  async function handleDelete(modelId: string) {
     try {
-      await invoke('delete_model', { choice })
+      await invoke('delete_model', { modelId })
       setModelStates(prev =>
-        prev.map(m => m.choice === choice ? { ...m, state: { status: 'needs_download' } } : m)
+        prev.map(m => m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m)
       )
       onToast('Model deleted.')
     } catch (e) {
@@ -195,11 +196,11 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     }
   }
 
-  async function handleSwap(choice: EngineChoice) {
+  async function handleSwap(modelId: string) {
     if (!settings) return
     try {
-      await invoke('swap_engine', { choice })
-      setSettings({ ...settings, confirmed_engine: choice })
+      await invoke('swap_engine', { modelId })
+      setSettings({ ...settings, confirmed_model: modelId })
     } catch (e) {
       onToast(String(e))
     }
@@ -236,9 +237,9 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     }
   }
 
-  async function handleRemoveCustom() {
+  async function handleRemoveCustom(modelId: string) {
     try {
-      await invoke('remove_custom_whisper')
+      await invoke('remove_custom_whisper', { modelId })
       const updated = await invoke<SettingsData>('get_settings')
       setSettings(updated)
       const states = await invoke<ModelStateEntry[]>('get_model_states')
@@ -401,12 +402,8 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
       return aChecked - bChecked
     })
 
-  const activeModelEntry = modelStates.find(m => m.choice === settings?.confirmed_engine)
-  const activeModelName = activeModelEntry
-    ? (activeModelEntry.choice === 'CustomWhisper' && settings?.custom_whisper
-        ? settings.custom_whisper.label
-        : MODEL_META[activeModelEntry.choice]?.name)
-    : '—'
+  const activeModelEntry = modelStates.find(m => m.id === settings?.confirmed_model)
+  const activeModelName = activeModelEntry?.display ?? '—'
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary =
     selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`
@@ -432,16 +429,11 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
           {expanded.model && (
             <div className="settings-card anim">
               {modelStates.map((entry, i) => {
-                const isCustom = entry.choice === 'CustomWhisper'
-                const displayName = isCustom && settings?.custom_whisper
-                  ? settings.custom_whisper.label
-                  : MODEL_META[entry.choice]?.name ?? entry.choice
-                const meta = MODEL_META[entry.choice]
-                const displayParams = isCustom && settings?.custom_whisper?.params
-                  ? settings.custom_whisper.params
-                  : meta?.params
+                const isCustom = entry.source === 'custom'
+                const displayName = entry.display
+                const displayParams = entry.params ?? (isCustom ? 'custom' : undefined)
                 const { status } = entry.state
-                const isActive = settings?.confirmed_engine === entry.choice
+                const isActive = settings?.confirmed_model === entry.id
                 const pct =
                   status === 'downloading' && entry.state.total
                     ? Math.round(((entry.state.files_done ?? 0) / entry.state.total) * 100)
@@ -449,7 +441,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
 
                 return (
                   <div
-                    key={entry.choice}
+                    key={entry.id}
                     className={[
                       'model-row',
                       i > 0 && 'model-row--divider',
@@ -457,7 +449,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => status === 'ready' && !isActive && handleSwap(entry.choice)}
+                    onClick={() => status === 'ready' && !isActive && handleSwap(entry.id)}
                   >
                     <span className="model-check">{status === 'ready' && isActive ? '✓' : ''}</span>
                     <div className="model-info">
@@ -481,50 +473,29 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
                       )}
                     </div>
                     <div className="model-actions" onClick={e => e.stopPropagation()}>
-                      {isCustom ? (
-                        <>
-                          {status === 'needs_download' && (
-                            <button className="sa-btn" onClick={() => handleDownload(entry.choice)}>
-                              ↓ Download
-                            </button>
-                          )}
-                          {status === 'downloading' && (
-                            <button className="sa-btn sa-btn--muted">Cancel</button>
-                          )}
-                          {status === 'ready' && (
-                            <button
-                              className="sa-btn sa-btn--delete"
-                              onClick={() => handleDelete(entry.choice)}
-                            >
-                              Delete Files
-                            </button>
-                          )}
-                          <button
-                            className="sa-btn sa-btn--delete"
-                            onClick={handleRemoveCustom}
-                          >
-                            Remove
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {status === 'needs_download' && (
-                            <button className="sa-btn" onClick={() => handleDownload(entry.choice)}>
-                              ↓ Download
-                            </button>
-                          )}
-                          {status === 'downloading' && (
-                            <button className="sa-btn sa-btn--muted">Cancel</button>
-                          )}
-                          {status === 'ready' && (
-                            <button
-                              className="sa-btn sa-btn--delete"
-                              onClick={() => handleDelete(entry.choice)}
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </>
+                      {status === 'needs_download' && (
+                        <button className="sa-btn" onClick={() => handleDownload(entry.id)}>
+                          ↓ Download
+                        </button>
+                      )}
+                      {status === 'downloading' && (
+                        <button className="sa-btn sa-btn--muted">Cancel</button>
+                      )}
+                      {status === 'ready' && (
+                        <button
+                          className="sa-btn sa-btn--delete"
+                          onClick={() => handleDelete(entry.id)}
+                        >
+                          {isCustom ? 'Delete Files' : 'Delete'}
+                        </button>
+                      )}
+                      {isCustom && (
+                        <button
+                          className="sa-btn sa-btn--delete"
+                          onClick={() => handleRemoveCustom(entry.id)}
+                        >
+                          Remove
+                        </button>
                       )}
                     </div>
                   </div>
@@ -600,16 +571,15 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
                   <button
                     className="sa-btn custom-whisper-add-btn"
                     onClick={() => {
-                      const existing = settings?.custom_whisper
-                      setCustomRepo(existing?.repo ?? '')
-                      setCustomFile(existing?.file ?? '')
-                      setCustomLabel(existing?.label ?? '')
-                      setCustomParams(existing?.params ?? '')
-                      setCustomSizeHint(existing?.size_hint ?? '')
+                      setCustomRepo('')
+                      setCustomFile('')
+                      setCustomLabel('')
+                      setCustomParams('')
+                      setCustomSizeHint('')
                       setShowCustomForm(true)
                     }}
                   >
-                    {settings?.custom_whisper ? '± Replace custom Whisper model' : '+ Add custom Whisper model'}
+                    + Add custom Whisper model
                   </button>
                 )}
               </div>

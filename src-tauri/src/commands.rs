@@ -6,13 +6,13 @@ use tauri::{AppHandle, Emitter, State};
 
 use buddy::{
     engine::whisper::StubEngine,
-    models::{self, DownloadEvent},
+    models::{self, DownloadEvent, ModelId, ModelSource, ModelSpec},
     plugins::{LineSelection, LLMThread, PluginConfig, ProviderFactory, Sidecar},
-    settings::{self, CustomWhisperConfig, EngineChoice, RunningApp, Settings},
+    settings::{self, CustomWhisperConfig, RunningApp, Settings},
     transcript::{self, upsert_entry, EntryState, TranscriptEntry},
 };
 
-use crate::state::{load_engine_for_choice, AppState, ModelUiState};
+use crate::state::{spawn_engine_load, AppState, ModelUiState};
 
 // ─── payload types ───────────────────────────────────────────────────────────
 
@@ -47,7 +47,7 @@ impl From<&TranscriptEntry> for TranscriptEntryPayload {
 
 #[derive(Serialize, Clone)]
 pub struct ModelProgressPayload {
-    pub choice: EngineChoice,
+    pub model_id: ModelId,
     pub files_done: usize,
     pub total: usize,
     pub current_file: String,
@@ -55,20 +55,23 @@ pub struct ModelProgressPayload {
 
 #[derive(Serialize, Clone)]
 pub struct ModelReadyPayload {
-    pub choice: EngineChoice,
+    pub model_id: ModelId,
 }
 
 #[derive(Serialize, Clone)]
 pub struct ModelErrorPayload {
-    pub choice: EngineChoice,
+    pub model_id: ModelId,
     pub message: String,
 }
 
 #[derive(Serialize, Clone)]
 pub struct ModelStateEntry {
-    pub choice: EngineChoice,
-    pub state: ModelUiState,
+    pub id: ModelId,
+    pub display: String,
+    pub params: Option<String>,
     pub size_hint: String,
+    pub source: ModelSource,
+    pub state: ModelUiState,
 }
 
 // ─── commands ────────────────────────────────────────────────────────────────
@@ -239,58 +242,39 @@ pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<S
 #[tauri::command]
 pub fn get_model_states(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<ModelStateEntry> {
     let s = state.lock().unwrap();
-    let builtin = [
-        EngineChoice::WhisperTiny,
-        EngineChoice::WhisperBase,
-        EngineChoice::WhisperLargeV3Turbo,
-        EngineChoice::MoonshineTiny,
-    ];
-    let mut entries: Vec<ModelStateEntry> = builtin
-        .iter()
-        .map(|c| {
+    models::registry(&s.settings)
+        .into_iter()
+        .map(|spec| {
             let model_state = s
                 .model_states
-                .get(c)
+                .get(&spec.id)
                 .cloned()
                 .unwrap_or(ModelUiState::NeedsDownload);
             ModelStateEntry {
-                choice: c.clone(),
+                id: spec.id,
+                display: spec.display,
+                params: spec.params,
+                size_hint: spec.size_hint,
+                source: spec.source,
                 state: model_state,
-                size_hint: models::model_spec(c).size_hint.to_string(),
             }
         })
-        .collect();
-
-    if let Some(cfg) = &s.settings.custom_whisper {
-        let spec = models::model_spec_for_custom(cfg);
-        let model_state = s
-            .model_states
-            .get(&EngineChoice::CustomWhisper)
-            .cloned()
-            .unwrap_or(ModelUiState::NeedsDownload);
-        entries.push(ModelStateEntry {
-            choice: EngineChoice::CustomWhisper,
-            state: model_state,
-            size_hint: cfg.size_hint.clone().unwrap_or_else(|| spec.size_hint.to_string()),
-        });
-    }
-
-    entries
+        .collect()
 }
 
 fn spawn_download_job(
     app_handle: AppHandle,
     state_arc: Arc<Mutex<AppState>>,
-    choice: EngineChoice,
-    spec: models::EngineModelSpec,
+    spec: ModelSpec,
 ) -> Result<(), String> {
+    let model_id = spec.id.clone();
     std::thread::Builder::new()
-        .name(format!("download-{choice:?}"))
+        .name(format!("download-{model_id}"))
         .spawn(move || {
             let (inner_tx, inner_rx) = mpsc::channel::<DownloadEvent>();
             let spec_dl = spec.clone();
             std::thread::spawn(move || {
-                if let Err(e) = models::download_with_spec(&spec_dl, &inner_tx) {
+                if let Err(e) = models::download(&spec_dl, &inner_tx) {
                     let _ = inner_tx.send(DownloadEvent::Error(e.to_string()));
                 }
             });
@@ -299,14 +283,14 @@ fn spawn_download_job(
                 match event {
                     DownloadEvent::FileStarted { index, total, filename } => {
                         let payload = ModelProgressPayload {
-                            choice: choice.clone(),
+                            model_id: model_id.clone(),
                             files_done: index,
                             total,
                             current_file: filename.clone(),
                         };
                         app_handle.emit("model-progress", &payload).ok();
                         state_arc.lock().unwrap().model_states.insert(
-                            choice.clone(),
+                            model_id.clone(),
                             ModelUiState::Downloading {
                                 files_done: index,
                                 total,
@@ -317,19 +301,19 @@ fn spawn_download_job(
                     DownloadEvent::FileDone { index } => {
                         let mut s = state_arc.lock().unwrap();
                         if let Some(ModelUiState::Downloading { total, current, .. }) =
-                            s.model_states.get(&choice)
+                            s.model_states.get(&model_id)
                         {
                             let total = *total;
                             let current = current.clone();
                             let payload = ModelProgressPayload {
-                                choice: choice.clone(),
+                                model_id: model_id.clone(),
                                 files_done: index + 1,
                                 total,
                                 current_file: current.clone(),
                             };
                             app_handle.emit("model-progress", &payload).ok();
                             s.model_states.insert(
-                                choice.clone(),
+                                model_id.clone(),
                                 ModelUiState::Downloading {
                                     files_done: index + 1,
                                     total,
@@ -343,58 +327,37 @@ fn spawn_download_job(
                             .lock()
                             .unwrap()
                             .model_states
-                            .insert(choice.clone(), ModelUiState::Ready);
+                            .insert(model_id.clone(), ModelUiState::Ready);
                         app_handle
-                            .emit("model-ready", ModelReadyPayload { choice: choice.clone() })
+                            .emit("model-ready", ModelReadyPayload { model_id: model_id.clone() })
                             .ok();
 
-                        let (confirmed_choice, preview_slot, confirmed_slot) = {
+                        let (confirmed_id, preview_slot, confirmed_slot) = {
                             let s = state_arc.lock().unwrap();
                             (
-                                s.settings.confirmed_engine.clone(),
+                                s.settings.confirmed_model.clone(),
                                 Arc::clone(&s.preview_engine),
                                 Arc::clone(&s.confirmed_engine),
                             )
                         };
 
-                        if choice == EngineChoice::MoonshineTiny {
-                            std::thread::spawn(move || {
-                                use buddy::engine::moonshine::{
-                                    resolve_moonshine_models, MoonshineEngine,
-                                };
-                                match resolve_moonshine_models("tiny") {
-                                    Ok(m) => match MoonshineEngine::load(&m, "moonshine-tiny") {
-                                        Ok(e) => {
-                                            *preview_slot.lock().unwrap() = Box::new(e);
-                                        }
-                                        Err(e) => log::error!("Moonshine load failed: {e}"),
-                                    },
-                                    Err(e) => log::error!("Moonshine resolve failed: {e}"),
-                                }
-                            });
-                        } else if choice == confirmed_choice {
-                            std::thread::spawn(move || {
-                                match load_engine_for_choice(&confirmed_choice) {
-                                    Ok(e) => {
-                                        *confirmed_slot.lock().unwrap() = e;
-                                    }
-                                    Err(e) => {
-                                        log::error!("Confirmed engine load failed: {e}");
-                                    }
-                                }
-                            });
+                        if model_id.as_str() == models::MOONSHINE_TINY_ID {
+                            spawn_engine_load("preview-loader", spec.clone(), preview_slot);
+                        }
+                        if model_id == confirmed_id {
+                            spawn_engine_load("confirmed-loader", spec.clone(), confirmed_slot);
                         }
                     }
                     DownloadEvent::Error(msg) => {
-                        log::error!("Download error for {choice:?}: {msg}");
+                        log::error!("Download error for {model_id}: {msg}");
                         state_arc.lock().unwrap().model_states.insert(
-                            choice.clone(),
+                            model_id.clone(),
                             ModelUiState::Error { message: msg.clone() },
                         );
                         app_handle
                             .emit(
                                 "model-error",
-                                ModelErrorPayload { choice: choice.clone(), message: msg },
+                                ModelErrorPayload { model_id: model_id.clone(), message: msg },
                             )
                             .ok();
                     }
@@ -410,41 +373,28 @@ fn spawn_download_job(
 pub fn download_model(
     app_handle: AppHandle,
     state: State<'_, Arc<Mutex<AppState>>>,
-    choice: EngineChoice,
+    model_id: ModelId,
 ) -> Result<(), String> {
-    let spec = if choice == EngineChoice::CustomWhisper {
-        let s = state.lock().unwrap();
-        let cfg = s
-            .settings
-            .custom_whisper
-            .as_ref()
-            .ok_or("No custom whisper config saved")?
-            .clone();
-        models::model_spec_for_custom(&cfg)
-    } else {
-        models::model_spec(&choice)
-    };
+    let spec = {
+        let mut s = state.lock().unwrap();
+        let spec = models::spec_for(&s.settings, &model_id)
+            .ok_or_else(|| format!("Unknown model: {model_id}"))?;
 
-    {
-        let s = state.lock().unwrap();
-        if matches!(s.model_states.get(&choice), Some(ModelUiState::Downloading { .. })) {
+        if matches!(s.model_states.get(&model_id), Some(ModelUiState::Downloading { .. })) {
             return Ok(());
         }
-    }
-
-    {
-        let mut s = state.lock().unwrap();
         s.model_states.insert(
-            choice.clone(),
+            model_id.clone(),
             ModelUiState::Downloading {
                 files_done: 0,
                 total: spec.files.len(),
                 current: String::new(),
             },
         );
-    }
+        spec
+    };
 
-    spawn_download_job(app_handle, Arc::clone(&*state), choice, spec)
+    spawn_download_job(app_handle, Arc::clone(&*state), spec)
 }
 
 #[tauri::command]
@@ -458,14 +408,24 @@ pub fn save_custom_whisper(
     size_hint: Option<String>,
 ) -> Result<(), String> {
     let cfg = CustomWhisperConfig { repo, file, label, params, size_hint };
-    let spec = models::model_spec_for_custom(&cfg);
+    let spec = models::spec_for_custom(&cfg);
 
     {
         let mut s = state.lock().unwrap();
-        s.settings.custom_whisper = Some(cfg);
+        // Replace an existing entry for the same repo+file (label/meta edits),
+        // otherwise append.
+        match s
+            .settings
+            .custom_models
+            .iter_mut()
+            .find(|c| models::custom_model_id(c) == spec.id)
+        {
+            Some(existing) => *existing = cfg,
+            None => s.settings.custom_models.push(cfg),
+        }
         settings::save(&s.settings).map_err(|e| e.to_string())?;
         s.model_states.insert(
-            EngineChoice::CustomWhisper,
+            spec.id.clone(),
             ModelUiState::Downloading {
                 files_done: 0,
                 total: spec.files.len(),
@@ -474,34 +434,25 @@ pub fn save_custom_whisper(
         );
     }
 
-    spawn_download_job(app_handle, Arc::clone(&*state), EngineChoice::CustomWhisper, spec)
+    spawn_download_job(app_handle, Arc::clone(&*state), spec)
 }
 
 #[tauri::command]
 pub fn delete_model(
     state: State<'_, Arc<Mutex<AppState>>>,
-    choice: EngineChoice,
+    model_id: ModelId,
 ) -> Result<(), String> {
-    if choice == EngineChoice::CustomWhisper {
-        let cfg = {
-            let s = state.lock().unwrap();
-            s.settings.custom_whisper.clone()
-        };
-        if let Some(cfg) = cfg {
-            let spec = models::model_spec_for_custom(&cfg);
-            models::delete_with_spec(&spec).map_err(|e| e.to_string())?;
-        }
-    } else {
-        models::delete(&choice).map_err(|e| e.to_string())?;
-    }
-
     let mut s = state.lock().unwrap();
-    s.model_states.insert(choice.clone(), ModelUiState::NeedsDownload);
+    let spec = models::spec_for(&s.settings, &model_id)
+        .ok_or_else(|| format!("Unknown model: {model_id}"))?;
+    models::delete(&spec).map_err(|e| e.to_string())?;
 
-    if choice == s.settings.confirmed_engine {
+    s.model_states.insert(model_id.clone(), ModelUiState::NeedsDownload);
+
+    if model_id == s.settings.confirmed_model {
         *s.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
     }
-    if choice == EngineChoice::MoonshineTiny {
+    if model_id.as_str() == models::MOONSHINE_TINY_ID {
         *s.preview_engine.lock().unwrap() = Box::new(StubEngine);
     }
 
@@ -511,26 +462,26 @@ pub fn delete_model(
 #[tauri::command]
 pub fn remove_custom_whisper(
     state: State<'_, Arc<Mutex<AppState>>>,
+    model_id: ModelId,
 ) -> Result<(), String> {
-    let cfg = {
-        let s = state.lock().unwrap();
-        s.settings.custom_whisper.clone()
-    };
-    if let Some(cfg) = cfg {
-        let spec = models::model_spec_for_custom(&cfg);
-        models::delete_with_spec(&spec).map_err(|e| e.to_string())?;
-    }
-
     let mut s = state.lock().unwrap();
-    s.settings.custom_whisper = None;
-    settings::save(&s.settings).map_err(|e| e.to_string())?;
-    s.model_states.remove(&EngineChoice::CustomWhisper);
+    let spec = models::spec_for(&s.settings, &model_id)
+        .ok_or_else(|| format!("Unknown model: {model_id}"))?;
+    if spec.source != ModelSource::Custom {
+        return Err(format!("Not a custom model: {model_id}"));
+    }
+    models::delete(&spec).map_err(|e| e.to_string())?;
 
-    if s.settings.confirmed_engine == EngineChoice::CustomWhisper {
-        s.settings.confirmed_engine = EngineChoice::WhisperLargeV3Turbo;
-        settings::save(&s.settings).map_err(|e| e.to_string())?;
+    s.settings
+        .custom_models
+        .retain(|c| models::custom_model_id(c) != model_id);
+    s.model_states.remove(&model_id);
+
+    if s.settings.confirmed_model == model_id {
+        s.settings.confirmed_model = ModelId::from(models::DEFAULT_MODEL_ID);
         *s.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
     }
+    settings::save(&s.settings).map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -539,25 +490,26 @@ pub fn remove_custom_whisper(
 pub fn swap_engine(
     app_handle: AppHandle,
     state: State<'_, Arc<Mutex<AppState>>>,
-    choice: EngineChoice,
+    model_id: ModelId,
 ) -> Result<(), String> {
-    let confirmed_slot = {
+    let (spec, confirmed_slot) = {
         let mut s = state.lock().unwrap();
-        s.settings.confirmed_engine = choice.clone();
+        let spec = models::spec_for(&s.settings, &model_id)
+            .ok_or_else(|| format!("Unknown model: {model_id}"))?;
+        s.settings.confirmed_model = model_id.clone();
         if let Err(e) = settings::save(&s.settings) {
             log::error!("Failed to save settings after engine swap: {e}");
         }
-        Arc::clone(&s.confirmed_engine)
+        (spec, Arc::clone(&s.confirmed_engine))
     };
 
-    let choice_s = choice.clone();
     std::thread::Builder::new()
         .name("engine-swap".into())
         .spawn(move || {
-            match load_engine_for_choice(&choice_s) {
+            match buddy::engine::load(&spec) {
                 Ok(new_engine) => {
                     *confirmed_slot.lock().unwrap() = new_engine;
-                    log::info!("Confirmed engine swapped to {choice_s:?}");
+                    log::info!("Confirmed engine swapped to {}", spec.id);
                 }
                 Err(e) => log::error!("Engine swap failed: {e}"),
             }

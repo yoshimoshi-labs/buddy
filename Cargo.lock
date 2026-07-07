@@ -548,6 +548,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokenizers",
+ "toml 0.8.2",
  "ureq 2.12.1",
  "uuid",
  "voice_activity_detector",

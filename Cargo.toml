@@ -40,3 +40,4 @@ libc = "0.2"
 [dev-dependencies]
 approx = "0.5"
 tempfile = "3"
+toml = "0.8"

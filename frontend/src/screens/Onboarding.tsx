@@ -3,8 +3,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import './Onboarding.css'
 
-type EngineChoice = 'WhisperTiny' | 'WhisperBase' | 'WhisperLargeV3Turbo' | 'MoonshineTiny'
-
 interface ModelUiState {
   status: 'ready' | 'needs_download' | 'downloading' | 'error'
   files_done?: number
@@ -13,16 +11,12 @@ interface ModelUiState {
 }
 
 interface ModelStateEntry {
-  choice: EngineChoice
-  state: ModelUiState
+  id: string
+  display: string
+  params: string | null
   size_hint: string
-}
-
-const MODEL_META: Record<EngineChoice, { name: string; params: string }> = {
-  WhisperTiny: { name: 'Whisper Tiny', params: '39M params' },
-  WhisperBase: { name: 'Whisper Base', params: '74M params' },
-  WhisperLargeV3Turbo: { name: 'Whisper Large v3 Turbo', params: '809M params' },
-  MoonshineTiny: { name: 'Moonshine Tiny', params: '27M params' },
+  source: 'builtin' | 'custom'
+  state: ModelUiState
 }
 
 const TOTAL_STEPS = 5
@@ -57,36 +51,36 @@ export default function Onboarding({ onComplete, onToast }: Props) {
   }, [step])
 
   useEffect(() => {
-    const up = listen<{ choice: EngineChoice; files_done: number; total: number; current_file: string }>(
+    const up = listen<{ model_id: string; files_done: number; total: number; current_file: string }>(
       'model-progress', e => {
-        const { choice, files_done, total } = e.payload
+        const { model_id, files_done, total } = e.payload
         setModelStates(prev => prev.map(m =>
-          m.choice === choice ? { ...m, state: { status: 'downloading', files_done, total } } : m
+          m.id === model_id ? { ...m, state: { status: 'downloading', files_done, total } } : m
         ))
       }
     )
-    const ur = listen<{ choice: EngineChoice }>('model-ready', e => {
+    const ur = listen<{ model_id: string }>('model-ready', e => {
       setModelStates(prev => prev.map(m =>
-        m.choice === e.payload.choice ? { ...m, state: { status: 'ready' } } : m
+        m.id === e.payload.model_id ? { ...m, state: { status: 'ready' } } : m
       ))
     })
-    const ue = listen<{ choice: EngineChoice; message: string }>('model-error', e => {
+    const ue = listen<{ model_id: string; message: string }>('model-error', e => {
       setModelStates(prev => prev.map(m =>
-        m.choice === e.payload.choice ? { ...m, state: { status: 'error', message: e.payload.message } } : m
+        m.id === e.payload.model_id ? { ...m, state: { status: 'error', message: e.payload.message } } : m
       ))
     })
     return () => { up.then(u => u()); ur.then(u => u()); ue.then(u => u()) }
   }, [])
 
-  async function handleDownload(choice: EngineChoice) {
+  async function handleDownload(modelId: string) {
     setModelStates(prev => prev.map(m =>
-      m.choice === choice ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m
+      m.id === modelId ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m
     ))
     try {
-      await invoke('download_model', { choice })
+      await invoke('download_model', { modelId })
     } catch (e) {
       setModelStates(prev => prev.map(m =>
-        m.choice === choice ? { ...m, state: { status: 'needs_download' } } : m
+        m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m
       ))
       onToast(String(e))
     }
@@ -241,7 +235,7 @@ function StepModel({
   modelStates, onDownload, onNext, onBack, hasReadyModel,
 }: {
   modelStates: ModelStateEntry[]
-  onDownload: (c: EngineChoice) => void
+  onDownload: (modelId: string) => void
   onNext: () => void
   onBack: () => void
   hasReadyModel: boolean
@@ -254,17 +248,16 @@ function StepModel({
       </p>
       <div className="ob-model-list">
         {modelStates.map((entry, i) => {
-          const meta = MODEL_META[entry.choice]
           const { status } = entry.state
           const pct =
             status === 'downloading' && entry.state.total
               ? Math.round(((entry.state.files_done ?? 0) / entry.state.total) * 100)
               : null
           return (
-            <div key={entry.choice} className={`ob-model-row${i > 0 ? ' ob-model-row--divider' : ''}`}>
+            <div key={entry.id} className={`ob-model-row${i > 0 ? ' ob-model-row--divider' : ''}`}>
               <div className="ob-model-info">
-                <span className="ob-model-name">{meta?.name ?? entry.choice}</span>
-                <span className="ob-model-meta">{meta?.params} · {entry.size_hint}</span>
+                <span className="ob-model-name">{entry.display}</span>
+                <span className="ob-model-meta">{entry.params} · {entry.size_hint}</span>
                 {status === 'downloading' && (
                   <div className="ob-progress-row">
                     <div className={`ob-progress-track${pct === null ? ' indeterminate' : ''}`}>
@@ -278,7 +271,7 @@ function StepModel({
               <div className="ob-model-actions">
                 {status === 'ready' && <span className="ob-model-ready">✓ Ready</span>}
                 {status === 'needs_download' && (
-                  <button className="ob-action-btn" onClick={() => onDownload(entry.choice)}>
+                  <button className="ob-action-btn" onClick={() => onDownload(entry.id)}>
                     ↓ Download
                   </button>
                 )}
@@ -286,7 +279,7 @@ function StepModel({
                   <button className="ob-action-btn ob-action-btn--muted">Downloading…</button>
                 )}
                 {status === 'error' && (
-                  <button className="ob-action-btn" onClick={() => onDownload(entry.choice)}>Retry</button>
+                  <button className="ob-action-btn" onClick={() => onDownload(entry.id)}>Retry</button>
                 )}
               </div>
             </div>

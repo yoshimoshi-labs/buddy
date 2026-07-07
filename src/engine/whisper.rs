@@ -59,15 +59,6 @@ impl TranscriptionEngine for WhisperEngine {
     }
 }
 
-pub fn resolve_whisper_model(model_name: &str) -> Result<std::path::PathBuf> {
-    use hf_hub::api::sync::Api;
-    let api = Api::new()?;
-    let repo = api.model("ggerganov/whisper.cpp".to_string());
-    let filename = format!("ggml-{model_name}.bin");
-    let path = repo.get(&filename)?;
-    Ok(path)
-}
-
 pub fn resolve_whisper_model_from_repo(repo: &str, file: &str) -> Result<std::path::PathBuf> {
     use hf_hub::api::sync::Api;
     let api = Api::new()?;
