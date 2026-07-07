@@ -15,7 +15,6 @@ use crate::engine::whisper::StubEngine;
 use crate::engine::TranscriptionEngine;
 use crate::models::{
     self, DownloadEvent, ModelId, ModelSource, ModelSpec, ModelStatus, DEFAULT_MODEL_ID,
-    MOONSHINE_TINY_ID,
 };
 use crate::settings::CustomWhisperConfig;
 
@@ -100,10 +99,9 @@ impl ModelService {
 
         let is_ready = |id: &ModelId| states.get(id).map(|s| s.is_ready()).unwrap_or(false);
 
-        let moonshine_id = ModelId::from(MOONSHINE_TINY_ID);
-        if is_ready(&moonshine_id) {
-            if let Some(spec) = registry.iter().find(|s| s.id == moonshine_id) {
-                spawn_engine_load("moonshine-loader", spec.clone(), Arc::clone(&preview_engine));
+        if is_ready(&current.preview_model) {
+            if let Some(spec) = registry.iter().find(|s| s.id == current.preview_model) {
+                spawn_engine_load("preview-loader", spec.clone(), Arc::clone(&preview_engine));
             }
         }
         if is_ready(&current.confirmed_model) {
@@ -202,12 +200,41 @@ impl ModelService {
             .unwrap()
             .insert(model_id.clone(), ModelUiState::NeedsDownload);
 
-        if model_id == self.settings.get().confirmed_model {
+        let current = self.settings.get();
+        if model_id == current.confirmed_model {
             *self.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
         }
-        if model_id.as_str() == MOONSHINE_TINY_ID {
+        if model_id == current.preview_model {
             *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
         }
+        Ok(())
+    }
+
+    /// Make `model_id` the preview model, persist it, and load it into the
+    /// preview slot on a background thread. Emits `preview-swap-done` when done.
+    pub fn swap_preview(&self, model_id: ModelId) -> Result<(), String> {
+        let spec = models::spec_for(&self.settings.get(), &model_id)
+            .ok_or_else(|| format!("Unknown model: {model_id}"))?;
+
+        if let Err(e) = self.settings.update(|s| s.preview_model = model_id.clone()) {
+            log::error!("Failed to save settings after preview swap: {e}");
+        }
+
+        let preview_slot = Arc::clone(&self.preview_engine);
+        let sink = Arc::clone(&self.sink);
+        std::thread::Builder::new()
+            .name("preview-swap".into())
+            .spawn(move || {
+                match crate::engine::load(&spec) {
+                    Ok(new_engine) => {
+                        *preview_slot.lock().unwrap() = new_engine;
+                        log::info!("Preview engine swapped to {}", spec.id);
+                    }
+                    Err(e) => log::error!("Preview swap failed: {e}"),
+                }
+                sink.emit_json("preview-swap-done", serde_json::Value::Null);
+            })
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -328,14 +355,15 @@ impl ModelService {
                                     .unwrap_or(serde_json::Value::Null),
                             );
 
-                            let confirmed_id = settings.get().confirmed_model;
-                            if model_id.as_str() == MOONSHINE_TINY_ID {
+                            let current = settings.get();
+                            if model_id == current.preview_model {
                                 spawn_engine_load(
                                     "preview-loader",
                                     spec.clone(),
                                     Arc::clone(&preview_slot),
                                 );
                             }
+                            let confirmed_id = current.confirmed_model;
                             if model_id == confirmed_id {
                                 spawn_engine_load(
                                     "confirmed-loader",

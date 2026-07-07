@@ -11,5 +11,10 @@
   <!-- Allow loading unsigned dylibs bundled with the app (ort, whisper-rs Metal) -->
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
+  <!-- Allow keychain access without per-access prompts when signed with Developer ID -->
+  <key>keychain-access-groups</key>
+  <array>
+    <string>$(AppIdentifierPrefix)com.buddy.app</string>
+  </array>
 </dict>
 </plist>

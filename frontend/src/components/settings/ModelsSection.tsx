@@ -20,9 +20,11 @@ export interface ModelStateEntry {
 interface Props {
   modelStates: ModelStateEntry[]
   confirmedModel: string
+  previewModel: string
   onDownload: (id: string) => void
   onDelete: (id: string) => void
   onSwap: (id: string) => void
+  onSwapPreview: (id: string) => void
   onRemoveCustom: (id: string) => void
   onSaveCustom: (repo: string, file: string, label: string, params: string, sizeHint: string) => Promise<void>
   onToast: (msg: string) => void
@@ -31,9 +33,11 @@ interface Props {
 export default function ModelsSection({
   modelStates,
   confirmedModel,
+  previewModel,
   onDownload,
   onDelete,
   onSwap,
+  onSwapPreview,
   onRemoveCustom,
   onSaveCustom,
 }: Props) {
@@ -65,7 +69,8 @@ export default function ModelsSection({
       {modelStates.map((entry, i) => {
         const isCustom = entry.source === 'custom'
         const { status } = entry.state
-        const isActive = confirmedModel === entry.id
+        const isConfirmed = confirmedModel === entry.id
+        const isPreview = previewModel === entry.id
         const pct =
           status === 'downloading' && entry.state.total
             ? Math.round(((entry.state.files_done ?? 0) / entry.state.total) * 100)
@@ -77,17 +82,16 @@ export default function ModelsSection({
             className={[
               'model-row',
               i > 0 && 'model-row--divider',
-              status === 'ready' && !isActive && 'model-row--selectable',
             ]
               .filter(Boolean)
               .join(' ')}
-            onClick={() => status === 'ready' && !isActive && onSwap(entry.id)}
           >
-            <span className="model-check">{status === 'ready' && isActive ? '✓' : ''}</span>
             <div className="model-info">
               <div className="model-name-row">
                 <span className="model-name">{entry.display}</span>
-                {status === 'ready' && <span className="model-badge">Installed</span>}
+                {status === 'ready' && isConfirmed && <span className="model-badge model-badge--confirmed">Confirmed</span>}
+                {status === 'ready' && isPreview && <span className="model-badge model-badge--preview">Preview</span>}
+                {status === 'ready' && !isConfirmed && !isPreview && <span className="model-badge">Installed</span>}
               </div>
               <span className="model-meta">
                 {entry.params ?? (isCustom ? 'custom' : undefined)} · {entry.size_hint}
@@ -108,6 +112,12 @@ export default function ModelsSection({
               )}
               {status === 'downloading' && (
                 <button className="sa-btn sa-btn--muted">Cancel</button>
+              )}
+              {status === 'ready' && !isPreview && (
+                <button className="sa-btn sa-btn--muted" onClick={() => onSwapPreview(entry.id)}>Use for Preview</button>
+              )}
+              {status === 'ready' && !isConfirmed && (
+                <button className="sa-btn" onClick={() => onSwap(entry.id)}>Use for Confirmed</button>
               )}
               {status === 'ready' && (
                 <button className="sa-btn sa-btn--delete" onClick={() => onDelete(entry.id)}>

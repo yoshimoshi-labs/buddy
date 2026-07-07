@@ -27,6 +27,7 @@ interface RunningApp {
 interface SettingsData {
   selected_apps: string[]
   confirmed_model: string
+  preview_model: string
   onboarding_complete: boolean
   custom_models: unknown[]
   plugin_render: string
@@ -145,6 +146,16 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     try {
       await invoke('swap_engine', { modelId })
       setSettings({ ...settings, confirmed_model: modelId })
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  async function handleSwapPreview(modelId: string) {
+    if (!settings) return
+    try {
+      await invoke('swap_preview_engine', { modelId })
+      setSettings({ ...settings, preview_model: modelId })
     } catch (e) {
       onToast(String(e))
     }
@@ -273,9 +284,11 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
             <ModelsSection
               modelStates={modelStates}
               confirmedModel={settings?.confirmed_model ?? ''}
+              previewModel={settings?.preview_model ?? 'moonshine-tiny'}
               onDownload={handleDownload}
               onDelete={handleDelete}
               onSwap={handleSwap}
+              onSwapPreview={handleSwapPreview}
               onRemoveCustom={handleRemoveCustom}
               onSaveCustom={handleSaveCustom}
               onToast={onToast}

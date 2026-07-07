@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{ModelId, DEFAULT_MODEL_ID};
+use crate::models::{ModelId, DEFAULT_MODEL_ID, MOONSHINE_TINY_ID};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct CustomWhisperConfig {
@@ -20,6 +20,10 @@ const LEGACY_CUSTOM_SENTINEL: &str = "CustomWhisper";
 
 fn default_model_id() -> ModelId {
     ModelId::from(DEFAULT_MODEL_ID)
+}
+
+fn default_preview_model_id() -> ModelId {
+    ModelId::from(MOONSHINE_TINY_ID)
 }
 
 /// Accepts either a new-style model id ("whisper-tiny") or a legacy
@@ -48,6 +52,8 @@ pub struct Settings {
         deserialize_with = "de_model_id"
     )]
     pub confirmed_model: ModelId,
+    #[serde(default = "default_preview_model_id", deserialize_with = "de_model_id")]
+    pub preview_model: ModelId,
     #[serde(default)]
     pub onboarding_complete: bool,
     /// User-defined whisper models, shown in the registry after the builtins.
@@ -94,6 +100,7 @@ impl Default for Settings {
                 "us.zoom.xos".to_string(),
             ],
             confirmed_model: default_model_id(),
+            preview_model: default_preview_model_id(),
             onboarding_complete: false,
             custom_models: Vec::new(),
             custom_whisper: None,

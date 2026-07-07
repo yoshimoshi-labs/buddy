@@ -27,6 +27,11 @@ pub fn swap_engine(state: State<'_, App>, model_id: ModelId) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub fn swap_preview_engine(state: State<'_, App>, model_id: ModelId) -> Result<(), String> {
+    state.models.swap_preview(model_id)
+}
+
+#[tauri::command]
 pub fn save_custom_whisper(
     state: State<'_, App>,
     repo: String,

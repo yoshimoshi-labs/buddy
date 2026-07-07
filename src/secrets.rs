@@ -1,5 +1,6 @@
 use anyhow::Context;
 
+#[cfg(not(debug_assertions))]
 const SERVICE: &str = "buddy";
 
 pub trait SecretStore: Send + Sync {
@@ -13,29 +14,93 @@ pub struct KeyringStore;
 
 impl SecretStore for KeyringStore {
     fn get(&self, key: &str) -> anyhow::Result<Option<String>> {
-        let entry = keyring::Entry::new(SERVICE, key)
-            .context("keyring entry creation failed")?;
-        match entry.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(anyhow::anyhow!("keyring read error for {key}: {e}")),
+        #[cfg(debug_assertions)]
+        return DevFileStore.get(key);
+        #[cfg(not(debug_assertions))]
+        {
+            let entry = keyring::Entry::new(SERVICE, key)
+                .context("keyring entry creation failed")?;
+            match entry.get_password() {
+                Ok(v) => Ok(Some(v)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(anyhow::anyhow!("keyring read error for {key}: {e}")),
+            }
         }
     }
 
     fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
-        let entry = keyring::Entry::new(SERVICE, key)
-            .context("keyring entry creation failed")?;
-        entry.set_password(value).context("keyring write failed")
+        #[cfg(debug_assertions)]
+        return DevFileStore.set(key, value);
+        #[cfg(not(debug_assertions))]
+        {
+            let entry = keyring::Entry::new(SERVICE, key)
+                .context("keyring entry creation failed")?;
+            entry.set_password(value).context("keyring write failed")
+        }
     }
 
     fn delete(&self, key: &str) -> anyhow::Result<()> {
-        let entry = keyring::Entry::new(SERVICE, key)
-            .context("keyring entry creation failed")?;
-        match entry.delete_password() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(anyhow::anyhow!("keyring delete error for {key}: {e}")),
+        #[cfg(debug_assertions)]
+        return DevFileStore.delete(key);
+        #[cfg(not(debug_assertions))]
+        {
+            let entry = keyring::Entry::new(SERVICE, key)
+                .context("keyring entry creation failed")?;
+            match entry.delete_password() {
+                Ok(()) => Ok(()),
+                Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(anyhow::anyhow!("keyring delete error for {key}: {e}")),
+            }
         }
+    }
+}
+
+/// Plain JSON file store used in debug builds to avoid macOS Keychain prompts
+/// (unsigned dev binaries get a new identity on every rebuild, triggering a popup
+/// for every keychain access). Reads/writes ~/.config/buddy/dev-secrets.json.
+#[cfg(debug_assertions)]
+struct DevFileStore;
+
+#[cfg(debug_assertions)]
+impl DevFileStore {
+    fn path() -> std::path::PathBuf {
+        let base = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        std::path::PathBuf::from(base).join(".config").join("buddy").join("dev-secrets.json")
+    }
+
+    fn load() -> std::collections::HashMap<String, String> {
+        let path = Self::path();
+        let Ok(data) = std::fs::read_to_string(&path) else { return Default::default() };
+        serde_json::from_str(&data).unwrap_or_default()
+    }
+
+    fn save(map: &std::collections::HashMap<String, String>) -> anyhow::Result<()> {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).context("create dev-secrets dir")?;
+        }
+        let data = serde_json::to_string_pretty(map).context("serialize dev-secrets")?;
+        std::fs::write(&path, data).context("write dev-secrets")?;
+        Ok(())
+    }
+}
+
+#[cfg(debug_assertions)]
+impl SecretStore for DevFileStore {
+    fn get(&self, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(Self::load().get(key).cloned())
+    }
+
+    fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        let mut map = Self::load();
+        map.insert(key.to_string(), value.to_string());
+        Self::save(&map)
+    }
+
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        let mut map = Self::load();
+        map.remove(key);
+        Self::save(&map)
     }
 }
 
