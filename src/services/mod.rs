@@ -1,0 +1,70 @@
+//! The service layer: the backend's owned state, decomposed into focused
+//! services instead of one god mutex.
+//!
+//! Each service owns its own locks and threads and emits typed events through
+//! an [`EventSink`]. [`App`] is just a bag of service handles — the value the
+//! Tauri layer manages. Because the cpal stream now lives on a thread owned by
+//! [`RecordingService`] (never inside `App`), `App` is genuinely `Send + Sync`
+//! with no `unsafe`.
+
+pub mod models;
+pub mod plugins;
+pub mod recording;
+pub mod session;
+pub mod settings;
+
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use crate::session::SessionEvent;
+
+pub use models::{ModelService, ModelStateEntry, ModelUiState};
+pub use plugins::PluginService;
+pub use recording::RecordingService;
+pub use session::SessionService;
+pub use settings::SettingsService;
+
+/// The one channel services push backend→frontend events through. Kept
+/// abstract so services stay free of Tauri and can be unit-tested with a fake.
+pub trait EventSink: Send + Sync + 'static {
+    /// Emit a named event with a JSON payload.
+    fn emit_json(&self, event: &str, payload: serde_json::Value);
+
+    /// Emit onto the single `session-event` stream.
+    fn emit_session(&self, event: &SessionEvent) {
+        self.emit_json(
+            "session-event",
+            serde_json::to_value(event).unwrap_or(serde_json::Value::Null),
+        );
+    }
+}
+
+/// The bag of service handles. Replaces `Arc<Mutex<AppState>>`.
+pub struct App {
+    pub session: Arc<SessionService>,
+    pub recording: RecordingService,
+    pub models: Arc<ModelService>,
+    pub plugins: PluginService,
+    pub settings: Arc<SettingsService>,
+    /// Set once at window close so in-flight async work bails out cleanly.
+    pub shutting_down: Arc<AtomicBool>,
+}
+
+impl App {
+    pub fn new(sink: Arc<dyn EventSink>) -> Self {
+        let settings = Arc::new(SettingsService::new());
+        let session = Arc::new(SessionService::new(Arc::clone(&sink)));
+        let models = Arc::new(ModelService::new(Arc::clone(&settings), Arc::clone(&sink)));
+        let recording = RecordingService::new(Arc::clone(&session));
+        let plugins = PluginService::new(Arc::clone(&settings));
+
+        Self {
+            session,
+            recording,
+            models,
+            plugins,
+            settings,
+            shutting_down: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}

@@ -1,0 +1,44 @@
+//! Recording lifecycle commands. Status/audio events are emitted by
+//! `RecordingService` itself, so these are pure control calls.
+
+use tauri::State;
+
+use buddy::services::App;
+use buddy::session::Format;
+
+#[tauri::command]
+pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
+    let (preview, confirmed) = state.models.engines();
+    let apps = state.settings.get().selected_apps;
+    state.recording.start(preview, confirmed, apps)
+}
+
+#[tauri::command]
+pub fn pause_recording(state: State<'_, App>) -> Result<(), String> {
+    state.recording.pause()
+}
+
+#[tauri::command]
+pub fn resume_recording(state: State<'_, App>) -> Result<(), String> {
+    state.recording.resume()
+}
+
+#[tauri::command]
+pub fn stop_recording(state: State<'_, App>) -> Result<Option<String>, String> {
+    // Blocks until the pipeline is torn down and the session is marked Idle.
+    state.recording.stop()?;
+
+    if state.settings.get().auto_export {
+        let text = state.session.render(Format::Txt);
+        if !text.is_empty() {
+            match buddy::transcript::write_to_default_location(&text) {
+                Ok(path) => return Ok(Some(path.to_string_lossy().to_string())),
+                Err(e) => {
+                    log::error!("auto-export failed: {e}");
+                    return Err(format!("Auto-export failed: {e}"));
+                }
+            }
+        }
+    }
+    Ok(None)
+}

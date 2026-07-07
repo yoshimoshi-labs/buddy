@@ -1,0 +1,17 @@
+//! Tauri command layer: thin adapters only.
+//!
+//! Each command parses its args, calls one (or a few) service methods on the
+//! managed [`App`](buddy::services::App), and maps the error. No logic, no I/O,
+//! no locks live here — those belong to the services.
+
+pub mod models;
+pub mod plugins;
+pub mod recording;
+pub mod session;
+pub mod system;
+
+pub use models::*;
+pub use plugins::*;
+pub use recording::*;
+pub use session::*;
+pub use system::*;

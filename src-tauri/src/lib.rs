@@ -1,17 +1,35 @@
 mod commands;
-mod state;
 
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use commands::*;
-use state::AppState;
-use tauri::Manager;
+use tauri::{AppHandle, Emitter, Manager};
+
+use buddy::services::{App, EventSink};
+use buddy::session::Format;
+
+/// Bridges the service layer's [`EventSink`] onto the Tauri event bus.
+struct TauriSink {
+    handle: AppHandle,
+}
+
+impl EventSink for TauriSink {
+    fn emit_json(&self, event: &str, payload: serde_json::Value) {
+        self.handle.emit(event, payload).ok();
+    }
+}
 
 pub fn run() {
     env_logger::init();
     tauri::Builder::default()
-        .manage(Arc::new(Mutex::new(AppState::new())))
+        .setup(|app| {
+            // The AppHandle only exists here, so services (which emit through
+            // it) are constructed in setup rather than at `.manage()` time.
+            let sink: Arc<dyn EventSink> = Arc::new(TauriSink { handle: app.handle().clone() });
+            app.manage(App::new(sink));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_session,
             get_settings,
@@ -46,23 +64,18 @@ pub fn run() {
         // on window close. Bypassing static destructors via process::exit avoids it.
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { .. } => {
-                let state = window.state::<Arc<Mutex<AppState>>>();
-                let (pipeline, export_text) = {
-                    let mut s = state.lock().unwrap();
-                    s.shutting_down.store(true, Ordering::SeqCst);
-                    let auto_export = s.settings.auto_export && s.is_recording;
-                    s.is_recording = false;
-                    s.is_paused = false;
-                    let export_text = if auto_export {
-                        Some(buddy::session::render(&s.session, buddy::session::Format::Txt))
-                    } else {
-                        None
-                    };
-                    (s.pipeline.take(), export_text)
+                let app = window.state::<App>();
+                app.shutting_down.store(true, Ordering::SeqCst);
+
+                // Render before stopping, matching the prior close behavior.
+                let settings = app.settings.get();
+                let export_text = if settings.auto_export && app.recording.is_recording() {
+                    Some(app.session.render(Format::Txt))
+                } else {
+                    None
                 };
-                if let Some(p) = pipeline {
-                    p.stop();
-                }
+                app.recording.stop_if_running();
+
                 if let Some(text) = export_text {
                     if !text.is_empty() {
                         if let Err(e) = buddy::transcript::write_to_default_location(&text) {
