@@ -1,22 +1,18 @@
 // Mirror of the backend `buddy::session` wire types (src/session.rs).
 
-export interface EntryDto {
-  utterance_id: string
-  speaker: string
-  text: string
-  state: 'provisional' | 'confirmed'
-  timestamp_ms: number
-}
-
-/** `anchor === null` means "before all entries"; otherwise the entry id it follows. */
-export interface NoteDto {
-  id: string
-  text: string
-  anchor: string | null
-}
+export type ItemDto =
+  | {
+      kind: 'transcript'
+      id: string
+      text: string
+      speaker: string
+      state: 'provisional' | 'confirmed'
+      timestamp_ms: number
+    }
+  | { kind: 'note'; id: string; text: string }
 
 export interface SelectionDto {
-  entry_ids: string[]
+  item_ids: string[]
   text: string
 }
 
@@ -41,16 +37,17 @@ export interface SessionSnapshot {
   id: string
   title: string
   status: string
-  entries: EntryDto[]
-  notes: NoteDto[]
+  items: ItemDto[]
   threads: ThreadDto[]
 }
 
 export type SessionEvent =
-  | { kind: 'entry-upserted'; entry: EntryDto }
-  | { kind: 'entry-edited'; id: string; text: string }
-  | { kind: 'note-upserted'; note: NoteDto }
-  | { kind: 'note-deleted'; id: string }
+  /** In-place update, or append-at-end when the id is new (transcript upserts). */
+  | { kind: 'item-upserted'; item: ItemDto }
+  /** New item at an explicit position. `after`: `null` = top, otherwise the item id it follows. */
+  | { kind: 'item-inserted'; item: ItemDto; after: string | null }
+  | { kind: 'item-moved'; id: string; after: string | null }
+  | { kind: 'item-deleted'; id: string }
   /** Emitted when streaming begins; the thread has only a user turn. */
   | { kind: 'thread-started'; thread: ThreadDto }
   /** Incremental text chunk from an in-flight LLM call. */

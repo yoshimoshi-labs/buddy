@@ -1,11 +1,10 @@
-import type { EntryDto, NoteDto, SessionEvent, ThreadDto } from './types'
+import type { ItemDto, SessionEvent, ThreadDto } from './types'
 
 export interface SessionState {
   id: string
   title: string
   status: string
-  entries: EntryDto[]
-  notes: NoteDto[]
+  items: ItemDto[]
   threads: ThreadDto[]
   audioStatus: string
 }
@@ -14,8 +13,7 @@ export const emptySession: SessionState = {
   id: '',
   title: '',
   status: 'idle',
-  entries: [],
-  notes: [],
+  items: [],
   threads: [],
   audioStatus: 'disabled',
 }
@@ -28,27 +26,34 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
   return next
 }
 
+/** Splice `item` after the item with id `after` (null → index 0; missing id → end). */
+function insertAfter(items: ItemDto[], item: ItemDto, after: string | null): ItemDto[] {
+  const next = items.slice()
+  if (after === null) {
+    next.unshift(item)
+    return next
+  }
+  const idx = next.findIndex(x => x.id === after)
+  if (idx < 0) next.push(item)
+  else next.splice(idx + 1, 0, item)
+  return next
+}
+
 /** Pure reducer: folds one `session-event` into the projected session state. */
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.kind) {
-    case 'entry-upserted': {
-      const idx = state.entries.findIndex(e => e.utterance_id === event.entry.utterance_id)
-      if (idx < 0) return { ...state, entries: [...state.entries, event.entry] }
-      const entries = state.entries.slice()
-      entries[idx] = event.entry
-      return { ...state, entries }
+    case 'item-upserted':
+      return { ...state, items: upsertById(state.items, event.item) }
+    case 'item-inserted':
+      return { ...state, items: insertAfter(state.items, event.item, event.after) }
+    case 'item-moved': {
+      const item = state.items.find(x => x.id === event.id)
+      if (!item) return state
+      const without = state.items.filter(x => x.id !== event.id)
+      return { ...state, items: insertAfter(without, item, event.after) }
     }
-    case 'entry-edited':
-      return {
-        ...state,
-        entries: state.entries.map(e =>
-          e.utterance_id === event.id ? { ...e, text: event.text } : e,
-        ),
-      }
-    case 'note-upserted':
-      return { ...state, notes: upsertById(state.notes, event.note) }
-    case 'note-deleted':
-      return { ...state, notes: state.notes.filter(n => n.id !== event.id) }
+    case 'item-deleted':
+      return { ...state, items: state.items.filter(x => x.id !== event.id) }
     case 'thread-started':
       return { ...state, threads: upsertById(state.threads, event.thread) }
     case 'thread-delta':

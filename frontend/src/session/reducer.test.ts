@@ -1,37 +1,85 @@
 import { describe, expect, it } from 'vitest'
 import { emptySession, phaseOf, sessionReducer } from './reducer'
-import type { EntryDto, NoteDto, SessionSnapshot, ThreadDto } from './types'
+import type { ItemDto, SessionSnapshot, ThreadDto } from './types'
 
-function entry(id: string, text: string, state: 'provisional' | 'confirmed' = 'confirmed'): EntryDto {
-  return { utterance_id: id, speaker: 'You', text, state, timestamp_ms: 0 }
+function transcript(id: string, text: string, state: 'provisional' | 'confirmed' = 'confirmed'): ItemDto {
+  return { kind: 'transcript', id, speaker: 'You', text, state, timestamp_ms: 0 }
+}
+
+function note(id: string, text: string): ItemDto {
+  return { kind: 'note', id, text }
+}
+
+function ids(s: { items: ItemDto[] }): string[] {
+  return s.items.map(i => i.id)
 }
 
 describe('sessionReducer', () => {
-  it('appends a new entry then updates it in place', () => {
-    let s = sessionReducer(emptySession, { kind: 'entry-upserted', entry: entry('a', 'hi', 'provisional') })
-    expect(s.entries).toHaveLength(1)
-    s = sessionReducer(s, { kind: 'entry-upserted', entry: entry('a', 'hi there') })
-    expect(s.entries).toHaveLength(1)
-    expect(s.entries[0].text).toBe('hi there')
-    expect(s.entries[0].state).toBe('confirmed')
+  it('appends a new item on upsert then updates it in place', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'hi', 'provisional') })
+    expect(s.items).toHaveLength(1)
+    s = sessionReducer(s, { kind: 'item-upserted', item: transcript('a', 'hi there') })
+    expect(s.items).toHaveLength(1)
+    expect(s.items[0].text).toBe('hi there')
+    expect(s.items[0]).toMatchObject({ kind: 'transcript', state: 'confirmed' })
   })
 
-  it('edits an entry by id', () => {
-    let s = sessionReducer(emptySession, { kind: 'entry-upserted', entry: entry('a', 'orig') })
-    s = sessionReducer(s, { kind: 'entry-edited', id: 'a', text: 'edited' })
-    expect(s.entries[0].text).toBe('edited')
+  it('upserts note text by id', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-inserted', item: note('n1', 'orig'), after: null })
+    s = sessionReducer(s, { kind: 'item-upserted', item: note('n1', 'edited') })
+    expect(s.items).toHaveLength(1)
+    expect(s.items[0].text).toBe('edited')
   })
 
-  it('upserts and deletes notes', () => {
-    const note: NoteDto = { id: 'n1', text: 'note', anchor: null }
-    let s = sessionReducer(emptySession, { kind: 'note-upserted', note })
-    expect(s.notes).toHaveLength(1)
-    s = sessionReducer(s, { kind: 'note-upserted', note: { ...note, text: 'edited', anchor: 'a' } })
-    expect(s.notes).toHaveLength(1)
-    expect(s.notes[0].text).toBe('edited')
-    expect(s.notes[0].anchor).toBe('a')
-    s = sessionReducer(s, { kind: 'note-deleted', id: 'n1' })
-    expect(s.notes).toHaveLength(0)
+  it('inserts at top when after is null', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'top'), after: null })
+    expect(ids(s)).toEqual(['n1', 'a'])
+  })
+
+  it('inserts after the given item id', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-upserted', item: transcript('b', 'two') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'mid'), after: 'a' })
+    expect(ids(s)).toEqual(['a', 'n1', 'b'])
+  })
+
+  it('falls back to appending when the after id is missing', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'lost'), after: 'ghost' })
+    expect(ids(s)).toEqual(['a', 'n1'])
+  })
+
+  it('moves an item to the top and back mid-list', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-upserted', item: transcript('b', 'two') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'note'), after: 'b' })
+    s = sessionReducer(s, { kind: 'item-moved', id: 'n1', after: null })
+    expect(ids(s)).toEqual(['n1', 'a', 'b'])
+    s = sessionReducer(s, { kind: 'item-moved', id: 'n1', after: 'a' })
+    expect(ids(s)).toEqual(['a', 'n1', 'b'])
+  })
+
+  it('moves to the end when the after id is missing', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'note'), after: null })
+    s = sessionReducer(s, { kind: 'item-moved', id: 'n1', after: 'ghost' })
+    expect(ids(s)).toEqual(['a', 'n1'])
+  })
+
+  it('ignores a move for an unknown id', () => {
+    const s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    const next = sessionReducer(s, { kind: 'item-moved', id: 'ghost', after: null })
+    expect(next).toBe(s)
+  })
+
+  it('deletes items of any kind by id', () => {
+    let s = sessionReducer(emptySession, { kind: 'item-upserted', item: transcript('a', 'one') })
+    s = sessionReducer(s, { kind: 'item-inserted', item: note('n1', 'note'), after: 'a' })
+    s = sessionReducer(s, { kind: 'item-deleted', id: 'n1' })
+    expect(ids(s)).toEqual(['a'])
+    s = sessionReducer(s, { kind: 'item-deleted', id: 'a' })
+    expect(s.items).toHaveLength(0)
   })
 
   it('upserts threads by id', () => {
@@ -40,7 +88,7 @@ describe('sessionReducer', () => {
       plugin_id: 'summarize',
       plugin_name: 'Summarize',
       anchor: 'a',
-      selection: { entry_ids: ['a'], text: 'x' },
+      selection: { item_ids: ['a'], text: 'x' },
       turns: [{ role: 'user', text: 'p', ts_ms: 0 }, { role: 'assistant', text: 'r', ts_ms: 0 }],
       provider: 'anthropic',
       model: 'claude',
@@ -67,13 +115,12 @@ describe('sessionReducer', () => {
       id: 's1',
       title: 'T',
       status: 'idle',
-      entries: [entry('x', 'loaded')],
-      notes: [],
+      items: [transcript('x', 'loaded'), note('n1', 'note')],
       threads: [],
     }
     s = sessionReducer(s, { kind: 'session-replaced', session: snap })
     expect(s.id).toBe('s1')
-    expect(s.entries).toHaveLength(1)
+    expect(ids(s)).toEqual(['x', 'n1'])
     expect(s.audioStatus).toBe('running')
   })
 })
