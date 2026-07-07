@@ -1,9 +1,10 @@
 //! The session aggregate: the one domain object the backend owns.
 //!
-//! A [`Session`] holds the transcript entries, the notes, and the LLM threads
+//! A [`Session`] holds one ordered list of items — transcript entries and
+//! notes interleaved, position is the display order — plus the LLM threads
 //! for one recording. It is mutated in exactly one place — [`apply`] — which
-//! takes a [`Mutation`] and returns the [`SessionEvent`] the frontend should
-//! see (or `None` when the mutation was a no-op). This keeps the write path
+//! takes a [`Mutation`] and returns the [`SessionEvent`]s the frontend should
+//! see (empty when the mutation was a no-op). This keeps the write path
 //! single-threaded-in-spirit and makes the whole model unit-testable without
 //! Tauri, HTTP, or the filesystem.
 
@@ -12,7 +13,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::transcript::{format_line, upsert_entry, EntryState, TranscriptEntry};
+use crate::transcript::{format_line, EntryState, TranscriptEntry};
 
 // ─── domain types ──────────────────────────────────────────────────────────
 
@@ -36,23 +37,24 @@ impl SessionStatus {
     }
 }
 
-/// Stable anchoring — a note or thread hangs off an utterance id, never an
-/// index, so edits and future reordering can't silently misplace it.
+/// A position in the item list: threads anchor here, and insert/move
+/// mutations use it as their "after" argument. Always an item id, never an
+/// index, so edits and reordering can't silently misplace anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Anchor {
-    /// Before all entries.
+    /// Before all items.
     Top,
-    /// Immediately after the entry with this `utterance_id`.
-    AfterEntry(Uuid),
+    /// Immediately after the item with this id.
+    AfterItem(Uuid),
 }
 
 impl Anchor {
-    /// Wire form: `None` for `Top`, `Some(id)` for `AfterEntry`.
+    /// Wire form: `None` for `Top`, `Some(id)` for `AfterItem`.
     pub fn to_wire(&self) -> Option<String> {
         match self {
             Anchor::Top => None,
-            Anchor::AfterEntry(id) => Some(id.to_string()),
+            Anchor::AfterItem(id) => Some(id.to_string()),
         }
     }
 
@@ -63,17 +65,48 @@ impl Anchor {
             None => Anchor::Top,
             Some(s) => s
                 .parse::<Uuid>()
-                .map(Anchor::AfterEntry)
+                .map(Anchor::AfterItem)
                 .unwrap_or(Anchor::Top),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Note {
+pub struct NoteItem {
     pub id: Uuid,
     pub text: String,
-    pub anchor: Anchor,
+}
+
+/// One row of the session: a transcript entry (pipeline-created) or a note
+/// (user-created). Position in `Session::items` is the display order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Item {
+    Transcript(TranscriptEntry),
+    Note(NoteItem),
+}
+
+impl Item {
+    pub fn id(&self) -> Uuid {
+        match self {
+            Item::Transcript(e) => e.utterance_id,
+            Item::Note(n) => n.id,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Item::Transcript(e) => &e.text,
+            Item::Note(n) => &n.text,
+        }
+    }
+
+    pub fn set_text(&mut self, text: String) {
+        match self {
+            Item::Transcript(e) => e.text = text,
+            Item::Note(n) => n.text = text,
+        }
+    }
 }
 
 /// A selection resolved to a text snapshot plus the entry ids it came from,
@@ -137,8 +170,7 @@ pub struct Session {
     pub started_at: SystemTime,
     pub title: String,
     pub status: SessionStatus,
-    pub entries: Vec<TranscriptEntry>,
-    pub notes: Vec<Note>,
+    pub items: Vec<Item>,
     pub threads: Vec<LLMThread>,
 }
 
@@ -155,10 +187,17 @@ impl Session {
             started_at: SystemTime::now(),
             title: default_title(),
             status: SessionStatus::Idle,
-            entries: Vec::new(),
-            notes: Vec::new(),
+            items: Vec::new(),
             threads: Vec::new(),
         }
+    }
+
+    /// The transcript entries, in order (notes filtered out).
+    pub fn transcript_entries(&self) -> impl Iterator<Item = &TranscriptEntry> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Transcript(e) => Some(e),
+            Item::Note(_) => None,
+        })
     }
 }
 
@@ -170,88 +209,130 @@ fn default_title() -> String {
 
 // ─── mutations ─────────────────────────────────────────────────────────────
 
-/// Every change to a session is one of these. Serializable so Phase 4 can
+/// Every change to a session is one of these. Serializable so the store can
 /// journal them verbatim.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Mutation {
-    UpsertEntry(TranscriptEntry),
-    EditEntry { id: Uuid, text: String },
-    AddNote(Note),
-    UpdateNote { id: Uuid, text: String },
-    DeleteNote { id: Uuid },
-    MoveNote { id: Uuid, anchor: Anchor },
+    /// Pipeline-only: update the transcript item in place, or append at end.
+    UpsertTranscript(TranscriptEntry),
+    AddNote { id: Uuid, text: String, after: Anchor },
+    EditItem { id: Uuid, text: String },
+    DeleteItem { id: Uuid },
+    MoveItem { id: Uuid, after: Anchor },
     AddThread(LLMThread),
     AppendTurns { thread_id: Uuid, turns: Vec<Turn> },
     SetStatus(SessionStatus),
     Reset,
 }
 
-/// Apply `mutation` to `session`, returning the event to broadcast — or `None`
-/// when the mutation changed nothing (e.g. a late provisional after a confirmed
-/// entry, or an edit to a missing id).
-pub fn apply(session: &mut Session, mutation: Mutation) -> Option<SessionEvent> {
+/// Index just past the anchor position: 0 for `Top`, after the anchored item
+/// otherwise. A missing anchor id falls back to the end of the list.
+fn insert_index(items: &[Item], after: &Anchor) -> usize {
+    match after {
+        Anchor::Top => 0,
+        Anchor::AfterItem(id) => items
+            .iter()
+            .position(|i| i.id() == *id)
+            .map(|i| i + 1)
+            .unwrap_or(items.len()),
+    }
+}
+
+/// Apply `mutation` to `session`, returning the events to broadcast — empty
+/// when the mutation changed nothing (e.g. a late provisional after a
+/// confirmed entry, or an edit to a missing id).
+pub fn apply(session: &mut Session, mutation: Mutation) -> Vec<SessionEvent> {
     match mutation {
-        Mutation::UpsertEntry(incoming) => {
-            // A late provisional arriving after the confirmed entry is dropped
-            // by `upsert_entry`; detect that here so we don't emit a no-op.
-            let ignored = session.entries.iter().any(|e| {
-                e.utterance_id == incoming.utterance_id
-                    && e.state == EntryState::Confirmed
-                    && incoming.state == EntryState::Provisional
+        Mutation::UpsertTranscript(incoming) => {
+            let existing = session.items.iter_mut().find_map(|i| match i {
+                Item::Transcript(e) if e.utterance_id == incoming.utterance_id => Some(e),
+                _ => None,
             });
-            if ignored {
-                return None;
+            match existing {
+                Some(e) => {
+                    // A late provisional arriving after the confirmed entry
+                    // must not overwrite it (and must not emit a no-op).
+                    if e.state == EntryState::Confirmed
+                        && incoming.state == EntryState::Provisional
+                    {
+                        return vec![];
+                    }
+                    e.text = incoming.text;
+                    e.state = incoming.state;
+                    let dto = ItemDto::from(&Item::Transcript(e.clone()));
+                    vec![SessionEvent::ItemUpserted { item: dto }]
+                }
+                None => {
+                    let item = Item::Transcript(incoming);
+                    let dto = ItemDto::from(&item);
+                    session.items.push(item);
+                    vec![SessionEvent::ItemUpserted { item: dto }]
+                }
             }
-            let id = incoming.utterance_id;
-            upsert_entry(&mut session.entries, incoming);
-            let entry = session.entries.iter().find(|e| e.utterance_id == id)?;
-            Some(SessionEvent::EntryUpserted { entry: EntryDto::from(entry) })
         }
-        Mutation::EditEntry { id, text } => {
-            let entry = session.entries.iter_mut().find(|e| e.utterance_id == id)?;
-            entry.text = text.clone();
-            Some(SessionEvent::EntryEdited { id: id.to_string(), text })
+        Mutation::AddNote { id, text, after } => {
+            let idx = insert_index(&session.items, &after);
+            let item = Item::Note(NoteItem { id, text });
+            let dto = ItemDto::from(&item);
+            session.items.insert(idx, item);
+            vec![SessionEvent::ItemInserted { item: dto, after: after.to_wire() }]
         }
-        Mutation::AddNote(note) => {
-            let dto = NoteDto::from(&note);
-            session.notes.push(note);
-            Some(SessionEvent::NoteUpserted { note: dto })
+        Mutation::EditItem { id, text } => {
+            let Some(item) = session.items.iter_mut().find(|i| i.id() == id) else {
+                return vec![];
+            };
+            item.set_text(text);
+            vec![SessionEvent::ItemUpserted { item: ItemDto::from(&*item) }]
         }
-        Mutation::UpdateNote { id, text } => {
-            let note = session.notes.iter_mut().find(|n| n.id == id)?;
-            note.text = text;
-            Some(SessionEvent::NoteUpserted { note: NoteDto::from(&*note) })
-        }
-        Mutation::DeleteNote { id } => {
-            let before = session.notes.len();
-            session.notes.retain(|n| n.id != id);
-            if session.notes.len() == before {
-                return None;
+        Mutation::DeleteItem { id } => {
+            let Some(idx) = session.items.iter().position(|i| i.id() == id) else {
+                return vec![];
+            };
+            // Re-anchor threads hanging off the deleted item to its
+            // predecessor (or the top), so thread anchors never dangle.
+            let fallback = if idx == 0 {
+                Anchor::Top
+            } else {
+                Anchor::AfterItem(session.items[idx - 1].id())
+            };
+            session.items.remove(idx);
+            let mut events = vec![SessionEvent::ItemDeleted { id: id.to_string() }];
+            for thread in &mut session.threads {
+                if thread.anchor == Anchor::AfterItem(id) {
+                    thread.anchor = fallback.clone();
+                    events.push(SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) });
+                }
             }
-            Some(SessionEvent::NoteDeleted { id: id.to_string() })
+            events
         }
-        Mutation::MoveNote { id, anchor } => {
-            let note = session.notes.iter_mut().find(|n| n.id == id)?;
-            note.anchor = anchor;
-            Some(SessionEvent::NoteUpserted { note: NoteDto::from(&*note) })
+        Mutation::MoveItem { id, after } => {
+            let Some(idx) = session.items.iter().position(|i| i.id() == id) else {
+                return vec![];
+            };
+            let item = session.items.remove(idx);
+            let new_idx = insert_index(&session.items, &after);
+            session.items.insert(new_idx, item);
+            vec![SessionEvent::ItemMoved { id: id.to_string(), after: after.to_wire() }]
         }
         Mutation::AddThread(thread) => {
             let dto = ThreadDto::from(&thread);
             session.threads.push(thread);
-            Some(SessionEvent::ThreadUpserted { thread: dto })
+            vec![SessionEvent::ThreadUpserted { thread: dto }]
         }
         Mutation::AppendTurns { thread_id, turns } => {
-            let thread = session.threads.iter_mut().find(|t| t.id == thread_id)?;
+            let Some(thread) = session.threads.iter_mut().find(|t| t.id == thread_id) else {
+                return vec![];
+            };
             thread.turns.extend(turns);
-            Some(SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) })
+            vec![SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) }]
         }
         Mutation::SetStatus(status) => {
             session.status = status;
-            Some(SessionEvent::StatusChanged { status: status.wire().to_string() })
+            vec![SessionEvent::StatusChanged { status: status.wire().to_string() }]
         }
         Mutation::Reset => {
             *session = Session::new();
-            Some(SessionEvent::SessionReplaced { session: SessionSnapshotDto::from(&*session) })
+            vec![SessionEvent::SessionReplaced { session: SessionSnapshotDto::from(&*session) }]
         }
     }
 }
@@ -264,8 +345,8 @@ pub enum Format {
     Md,
 }
 
-/// Pure export renderer. Notes are interleaved by anchor: `Top` notes lead,
-/// each `AfterEntry` note follows its entry.
+/// Pure export renderer: one ordered walk over the items. Empty notes are
+/// skipped.
 pub fn render(session: &Session, format: Format) -> String {
     match format {
         Format::Txt => render_txt(session),
@@ -273,23 +354,15 @@ pub fn render(session: &Session, format: Format) -> String {
     }
 }
 
-fn notes_at<'a>(session: &'a Session, anchor: &Anchor) -> impl Iterator<Item = &'a Note> {
-    let anchor = anchor.clone();
-    session
-        .notes
-        .iter()
-        .filter(move |n| n.anchor == anchor && !n.text.is_empty())
-}
-
 fn render_txt(session: &Session) -> String {
     let mut out = String::new();
-    for note in notes_at(session, &Anchor::Top) {
-        out.push_str(&format!("[note] {}\n", note.text));
-    }
-    for entry in &session.entries {
-        out.push_str(&format_line(entry));
-        for note in notes_at(session, &Anchor::AfterEntry(entry.utterance_id)) {
-            out.push_str(&format!("[note] {}\n", note.text));
+    for item in &session.items {
+        match item {
+            Item::Transcript(e) => out.push_str(&format_line(e)),
+            Item::Note(n) if !n.text.is_empty() => {
+                out.push_str(&format!("[note] {}\n", n.text));
+            }
+            Item::Note(_) => {}
         }
     }
     out
@@ -297,13 +370,13 @@ fn render_txt(session: &Session) -> String {
 
 fn render_md(session: &Session) -> String {
     let mut out = format!("# {}\n\n", session.title);
-    for note in notes_at(session, &Anchor::Top) {
-        out.push_str(&format!("> {}\n\n", note.text));
-    }
-    for entry in &session.entries {
-        out.push_str(&format!("**{}:** {}\n\n", entry.speaker, entry.text));
-        for note in notes_at(session, &Anchor::AfterEntry(entry.utterance_id)) {
-            out.push_str(&format!("> {}\n\n", note.text));
+    for item in &session.items {
+        match item {
+            Item::Transcript(e) => out.push_str(&format!("**{}:** {}\n\n", e.speaker, e.text)),
+            Item::Note(n) if !n.text.is_empty() => {
+                out.push_str(&format!("> {}\n\n", n.text));
+            }
+            Item::Note(_) => {}
         }
     }
     out
@@ -312,45 +385,41 @@ fn render_md(session: &Session) -> String {
 // ─── wire DTOs & events ────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize)]
-pub struct EntryDto {
-    pub utterance_id: String,
-    pub speaker: String,
-    pub text: String,
-    pub state: String,
-    pub timestamp_ms: u64,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ItemDto {
+    Transcript {
+        id: String,
+        text: String,
+        speaker: String,
+        state: String,
+        timestamp_ms: u64,
+    },
+    Note {
+        id: String,
+        text: String,
+    },
 }
 
-impl From<&TranscriptEntry> for EntryDto {
-    fn from(e: &TranscriptEntry) -> Self {
+impl From<&Item> for ItemDto {
+    fn from(item: &Item) -> Self {
         use std::time::UNIX_EPOCH;
-        Self {
-            utterance_id: e.utterance_id.to_string(),
-            speaker: e.speaker.to_string(),
-            text: e.text.clone(),
-            state: match e.state {
-                EntryState::Provisional => "provisional".to_string(),
-                EntryState::Confirmed => "confirmed".to_string(),
+        match item {
+            Item::Transcript(e) => ItemDto::Transcript {
+                id: e.utterance_id.to_string(),
+                text: e.text.clone(),
+                speaker: e.speaker.to_string(),
+                state: match e.state {
+                    EntryState::Provisional => "provisional".to_string(),
+                    EntryState::Confirmed => "confirmed".to_string(),
+                },
+                timestamp_ms: e
+                    .timestamp
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64,
             },
-            timestamp_ms: e
-                .timestamp
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
+            Item::Note(n) => ItemDto::Note { id: n.id.to_string(), text: n.text.clone() },
         }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct NoteDto {
-    pub id: String,
-    pub text: String,
-    /// `None` = anchored to the top; otherwise the entry id it follows.
-    pub anchor: Option<String>,
-}
-
-impl From<&Note> for NoteDto {
-    fn from(n: &Note) -> Self {
-        Self { id: n.id.to_string(), text: n.text.clone(), anchor: n.anchor.to_wire() }
     }
 }
 
@@ -422,8 +491,7 @@ pub struct SessionSnapshotDto {
     pub id: String,
     pub title: String,
     pub status: String,
-    pub entries: Vec<EntryDto>,
-    pub notes: Vec<NoteDto>,
+    pub items: Vec<ItemDto>,
     pub threads: Vec<ThreadDto>,
 }
 
@@ -433,8 +501,7 @@ impl From<&Session> for SessionSnapshotDto {
             id: s.id.to_string(),
             title: s.title.clone(),
             status: s.status.wire().to_string(),
-            entries: s.entries.iter().map(EntryDto::from).collect(),
-            notes: s.notes.iter().map(NoteDto::from).collect(),
+            items: s.items.iter().map(ItemDto::from).collect(),
             threads: s.threads.iter().map(ThreadDto::from).collect(),
         }
     }
@@ -444,10 +511,13 @@ impl From<&Session> for SessionSnapshotDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SessionEvent {
-    EntryUpserted { entry: EntryDto },
-    EntryEdited { id: String, text: String },
-    NoteUpserted { note: NoteDto },
-    NoteDeleted { id: String },
+    /// In-place update, or append-at-end when the id is new (transcript upserts).
+    ItemUpserted { item: ItemDto },
+    /// New item at an explicit position. `after`: `None` = top, `Some(id)` =
+    /// after that item.
+    ItemInserted { item: ItemDto, after: Option<String> },
+    ItemMoved { id: String, after: Option<String> },
+    ItemDeleted { id: String },
     /// Placeholder emitted when a streaming LLM call begins; the thread has
     /// only a user turn at this point. The frontend enters streaming state.
     ThreadStarted { thread: ThreadDto },
@@ -479,82 +549,190 @@ mod tests {
         }
     }
 
+    fn add_note(s: &mut Session, text: &str, after: Anchor) -> Uuid {
+        let id = Uuid::new_v4();
+        apply(s, Mutation::AddNote { id, text: text.into(), after });
+        id
+    }
+
+    fn item_ids(s: &Session) -> Vec<Uuid> {
+        s.items.iter().map(|i| i.id()).collect()
+    }
+
     #[test]
     fn upsert_appends_then_updates() {
         let mut s = Session::new();
         let mut e = entry("hi", EntryState::Provisional);
         let id = e.utterance_id;
-        let ev = apply(&mut s, Mutation::UpsertEntry(e.clone()));
-        assert!(matches!(ev, Some(SessionEvent::EntryUpserted { .. })));
-        assert_eq!(s.entries.len(), 1);
+        let ev = apply(&mut s, Mutation::UpsertTranscript(e.clone()));
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemUpserted { .. }]));
+        assert_eq!(s.items.len(), 1);
 
         e.text = "hi there".into();
         e.state = EntryState::Confirmed;
-        apply(&mut s, Mutation::UpsertEntry(e));
-        assert_eq!(s.entries.len(), 1);
-        assert_eq!(s.entries[0].text, "hi there");
-        assert_eq!(s.entries[0].utterance_id, id);
+        apply(&mut s, Mutation::UpsertTranscript(e));
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.items[0].text(), "hi there");
+        assert_eq!(s.items[0].id(), id);
+    }
+
+    #[test]
+    fn upsert_preserves_order_and_updates_in_place() {
+        let mut s = Session::new();
+        let e1 = entry("first", EntryState::Confirmed);
+        let mut e2 = entry("second", EntryState::Confirmed);
+        let e3 = entry("third", EntryState::Confirmed);
+        let (id1, id2, id3) = (e1.utterance_id, e2.utterance_id, e3.utterance_id);
+        apply(&mut s, Mutation::UpsertTranscript(e1));
+        apply(&mut s, Mutation::UpsertTranscript(e2.clone()));
+        apply(&mut s, Mutation::UpsertTranscript(e3));
+        e2.text = "second updated".into();
+        apply(&mut s, Mutation::UpsertTranscript(e2));
+        assert_eq!(item_ids(&s), vec![id1, id2, id3]);
+        assert_eq!(s.items[1].text(), "second updated");
     }
 
     #[test]
     fn late_provisional_after_confirmed_emits_nothing() {
         let mut s = Session::new();
         let mut e = entry("hello", EntryState::Confirmed);
-        apply(&mut s, Mutation::UpsertEntry(e.clone()));
+        apply(&mut s, Mutation::UpsertTranscript(e.clone()));
         e.state = EntryState::Provisional;
         e.text = "stale".into();
-        let ev = apply(&mut s, Mutation::UpsertEntry(e));
-        assert!(ev.is_none());
-        assert_eq!(s.entries[0].text, "hello");
+        let ev = apply(&mut s, Mutation::UpsertTranscript(e));
+        assert!(ev.is_empty());
+        assert_eq!(s.items[0].text(), "hello");
     }
 
     #[test]
-    fn edit_missing_entry_is_noop() {
+    fn edit_missing_item_is_noop() {
         let mut s = Session::new();
-        let ev = apply(&mut s, Mutation::EditEntry { id: Uuid::new_v4(), text: "x".into() });
-        assert!(ev.is_none());
+        let ev = apply(&mut s, Mutation::EditItem { id: Uuid::new_v4(), text: "x".into() });
+        assert!(ev.is_empty());
     }
 
     #[test]
-    fn edit_entry_updates_text() {
+    fn edit_item_updates_text_of_either_kind() {
         let mut s = Session::new();
         let e = entry("orig", EntryState::Confirmed);
-        let id = e.utterance_id;
-        apply(&mut s, Mutation::UpsertEntry(e));
-        let ev = apply(&mut s, Mutation::EditEntry { id, text: "edited".into() });
-        assert!(matches!(ev, Some(SessionEvent::EntryEdited { .. })));
-        assert_eq!(s.entries[0].text, "edited");
+        let entry_id = e.utterance_id;
+        apply(&mut s, Mutation::UpsertTranscript(e));
+        let note_id = add_note(&mut s, "note orig", Anchor::Top);
+
+        let ev = apply(&mut s, Mutation::EditItem { id: entry_id, text: "edited".into() });
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemUpserted { .. }]));
+        apply(&mut s, Mutation::EditItem { id: note_id, text: "note edited".into() });
+
+        assert_eq!(s.items[0].text(), "note edited");
+        assert_eq!(s.items[1].text(), "edited");
     }
 
     #[test]
-    fn note_lifecycle() {
+    fn add_note_inserts_after_item() {
+        let mut s = Session::new();
+        let e1 = entry("a", EntryState::Confirmed);
+        let e2 = entry("b", EntryState::Confirmed);
+        let (id1, id2) = (e1.utterance_id, e2.utterance_id);
+        apply(&mut s, Mutation::UpsertTranscript(e1));
+        apply(&mut s, Mutation::UpsertTranscript(e2));
+
+        let top = add_note(&mut s, "top", Anchor::Top);
+        let mid = add_note(&mut s, "mid", Anchor::AfterItem(id1));
+        // Missing anchor id falls back to the end.
+        let tail = add_note(&mut s, "tail", Anchor::AfterItem(Uuid::new_v4()));
+
+        assert_eq!(item_ids(&s), vec![top, id1, mid, id2, tail]);
+    }
+
+    #[test]
+    fn add_note_event_carries_position() {
+        let mut s = Session::new();
+        let e = entry("a", EntryState::Confirmed);
+        let id = e.utterance_id;
+        apply(&mut s, Mutation::UpsertTranscript(e));
+        let ev = apply(
+            &mut s,
+            Mutation::AddNote { id: Uuid::new_v4(), text: "n".into(), after: Anchor::AfterItem(id) },
+        );
+        match ev.as_slice() {
+            [SessionEvent::ItemInserted { after, .. }] => {
+                assert_eq!(after.as_deref(), Some(id.to_string().as_str()));
+            }
+            other => panic!("expected item-inserted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn delete_item_works_on_both_kinds() {
         let mut s = Session::new();
         let e = entry("line", EntryState::Confirmed);
         let entry_id = e.utterance_id;
-        apply(&mut s, Mutation::UpsertEntry(e));
+        apply(&mut s, Mutation::UpsertTranscript(e));
+        let note_id = add_note(&mut s, "n", Anchor::AfterItem(entry_id));
 
-        let note_id = Uuid::new_v4();
-        apply(
-            &mut s,
-            Mutation::AddNote(Note { id: note_id, text: "n".into(), anchor: Anchor::Top }),
-        );
-        assert_eq!(s.notes.len(), 1);
-
-        apply(&mut s, Mutation::UpdateNote { id: note_id, text: "n2".into() });
-        assert_eq!(s.notes[0].text, "n2");
-
-        apply(
-            &mut s,
-            Mutation::MoveNote { id: note_id, anchor: Anchor::AfterEntry(entry_id) },
-        );
-        assert_eq!(s.notes[0].anchor, Anchor::AfterEntry(entry_id));
-
-        let ev = apply(&mut s, Mutation::DeleteNote { id: note_id });
-        assert!(matches!(ev, Some(SessionEvent::NoteDeleted { .. })));
-        assert!(s.notes.is_empty());
+        let ev = apply(&mut s, Mutation::DeleteItem { id: note_id });
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemDeleted { .. }]));
+        let ev = apply(&mut s, Mutation::DeleteItem { id: entry_id });
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemDeleted { .. }]));
+        assert!(s.items.is_empty());
 
         // Deleting again is a no-op.
-        assert!(apply(&mut s, Mutation::DeleteNote { id: note_id }).is_none());
+        assert!(apply(&mut s, Mutation::DeleteItem { id: note_id }).is_empty());
+    }
+
+    #[test]
+    fn delete_item_reanchors_threads() {
+        let mut s = Session::new();
+        let e1 = entry("a", EntryState::Confirmed);
+        let e2 = entry("b", EntryState::Confirmed);
+        let (id1, id2) = (e1.utterance_id, e2.utterance_id);
+        apply(&mut s, Mutation::UpsertTranscript(e1));
+        apply(&mut s, Mutation::UpsertTranscript(e2));
+        let thread = LLMThread {
+            id: Uuid::new_v4(),
+            plugin_id: "p".into(),
+            plugin_name: "P".into(),
+            anchor: Anchor::AfterItem(id2),
+            selection: Selection { entry_ids: vec![], text: "x".into() },
+            turns: vec![Turn::user("q")],
+            provider: "anthropic".into(),
+            model: "claude".into(),
+        };
+        apply(&mut s, Mutation::AddThread(thread));
+
+        let ev = apply(&mut s, Mutation::DeleteItem { id: id2 });
+        assert!(matches!(
+            ev.as_slice(),
+            [SessionEvent::ItemDeleted { .. }, SessionEvent::ThreadUpserted { .. }]
+        ));
+        assert_eq!(s.threads[0].anchor, Anchor::AfterItem(id1));
+
+        // Deleting the first (now only) item re-anchors to the top.
+        apply(&mut s, Mutation::DeleteItem { id: id1 });
+        assert_eq!(s.threads[0].anchor, Anchor::Top);
+    }
+
+    #[test]
+    fn move_item_repositions() {
+        let mut s = Session::new();
+        let e1 = entry("a", EntryState::Confirmed);
+        let e2 = entry("b", EntryState::Confirmed);
+        let (id1, id2) = (e1.utterance_id, e2.utterance_id);
+        apply(&mut s, Mutation::UpsertTranscript(e1));
+        apply(&mut s, Mutation::UpsertTranscript(e2));
+        let note_id = add_note(&mut s, "n", Anchor::AfterItem(id2));
+        assert_eq!(item_ids(&s), vec![id1, id2, note_id]);
+
+        let ev = apply(&mut s, Mutation::MoveItem { id: note_id, after: Anchor::Top });
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemMoved { .. }]));
+        assert_eq!(item_ids(&s), vec![note_id, id1, id2]);
+
+        apply(&mut s, Mutation::MoveItem { id: note_id, after: Anchor::AfterItem(id1) });
+        assert_eq!(item_ids(&s), vec![id1, note_id, id2]);
+
+        // Moving a missing id is a no-op.
+        assert!(apply(&mut s, Mutation::MoveItem { id: Uuid::new_v4(), after: Anchor::Top })
+            .is_empty());
     }
 
     #[test]
@@ -588,10 +766,10 @@ mod tests {
     #[test]
     fn reset_clears_and_replaces() {
         let mut s = Session::new();
-        apply(&mut s, Mutation::UpsertEntry(entry("a", EntryState::Confirmed)));
+        apply(&mut s, Mutation::UpsertTranscript(entry("a", EntryState::Confirmed)));
         let ev = apply(&mut s, Mutation::Reset);
-        assert!(matches!(ev, Some(SessionEvent::SessionReplaced { .. })));
-        assert!(s.entries.is_empty());
+        assert!(matches!(ev.as_slice(), [SessionEvent::SessionReplaced { .. }]));
+        assert!(s.items.is_empty());
         assert_eq!(s.status, SessionStatus::Idle);
     }
 
@@ -599,8 +777,8 @@ mod tests {
     fn status_change_emits_wire_string() {
         let mut s = Session::new();
         let ev = apply(&mut s, Mutation::SetStatus(SessionStatus::Recording));
-        match ev {
-            Some(SessionEvent::StatusChanged { status }) => assert_eq!(status, "recording"),
+        match ev.as_slice() {
+            [SessionEvent::StatusChanged { status }] => assert_eq!(status, "recording"),
             _ => panic!("expected status-changed"),
         }
     }
@@ -611,7 +789,7 @@ mod tests {
         assert_eq!(Anchor::from_wire(None), Anchor::Top);
         assert_eq!(
             Anchor::from_wire(Some(&id.to_string())),
-            Anchor::AfterEntry(id)
+            Anchor::AfterItem(id)
         );
         assert_eq!(Anchor::from_wire(Some("not-a-uuid")), Anchor::Top);
     }
@@ -630,25 +808,14 @@ mod tests {
     }
 
     #[test]
-    fn render_txt_interleaves_notes_by_anchor() {
+    fn render_txt_follows_item_order() {
         let mut s = Session::new();
-        let e1 = fixed_entry("first");
-        let e2 = fixed_entry("second");
-        let (id1, id2) = (e1.utterance_id, e2.utterance_id);
-        s.entries.push(e1);
-        s.entries.push(e2);
-        s.notes.push(Note { id: Uuid::new_v4(), text: "top note".into(), anchor: Anchor::Top });
-        s.notes.push(Note {
-            id: Uuid::new_v4(),
-            text: "after first".into(),
-            anchor: Anchor::AfterEntry(id1),
-        });
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "top note".into() }));
+        s.items.push(Item::Transcript(fixed_entry("first")));
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "after first".into() }));
+        s.items.push(Item::Transcript(fixed_entry("second")));
         // Empty notes are skipped.
-        s.notes.push(Note {
-            id: Uuid::new_v4(),
-            text: "".into(),
-            anchor: Anchor::AfterEntry(id2),
-        });
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "".into() }));
 
         let out = render(&s, Format::Txt);
         let lines: Vec<&str> = out.lines().collect();

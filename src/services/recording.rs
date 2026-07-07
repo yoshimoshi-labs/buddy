@@ -196,7 +196,7 @@ fn spawn_transcript_forwarder(rx: Receiver<TranscriptEntry>, session: Arc<Sessio
         .name("transcript-forwarder".into())
         .spawn(move || {
             for entry in rx {
-                session.apply(Mutation::UpsertEntry(entry));
+                session.apply(Mutation::UpsertTranscript(entry));
             }
         })
         .ok();

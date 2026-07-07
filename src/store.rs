@@ -205,7 +205,7 @@ impl SessionStore {
             .filter_map(|id| {
                 let session = self.read_snapshot(id).ok()?;
                 // Filter out sessions that were never really used.
-                if session.entries.is_empty() && session.status == SessionStatus::Idle {
+                if session.items.is_empty() && session.status == SessionStatus::Idle {
                     return None;
                 }
                 let started_at_ms = session
@@ -218,7 +218,7 @@ impl SessionStore {
                     title: session.title.clone(),
                     status: session.status.wire().to_string(),
                     started_at_ms,
-                    entry_count: session.entries.len(),
+                    entry_count: session.transcript_entries().count(),
                 })
             })
             .collect();
@@ -281,7 +281,7 @@ impl SessionHandle {
     }
 
     /// Append a mutation to the journal.
-    /// Fsyncs only for `UpsertEntry` mutations with a `Confirmed` entry state.
+    /// Fsyncs only for `UpsertTranscript` mutations with a `Confirmed` entry state.
     pub fn append(&self, mutation: &Mutation) {
         let json = match serde_json::to_string(mutation) {
             Ok(j) => j,
@@ -293,7 +293,7 @@ impl SessionHandle {
 
         let should_fsync = matches!(
             mutation,
-            Mutation::UpsertEntry(e) if e.state == EntryState::Confirmed
+            Mutation::UpsertTranscript(e) if e.state == EntryState::Confirmed
         );
 
         let mut guard = self.journal.lock().unwrap();
@@ -371,8 +371,8 @@ mod tests {
         let mut session = Session::new();
         let e1 = confirmed_entry("hello");
         let e2 = confirmed_entry("world");
-        apply(&mut session, Mutation::UpsertEntry(e1.clone()));
-        apply(&mut session, Mutation::UpsertEntry(e2.clone()));
+        apply(&mut session, Mutation::UpsertTranscript(e1.clone()));
+        apply(&mut session, Mutation::UpsertTranscript(e2.clone()));
 
         // Write snapshot + journal manually.
         store.write_snapshot_for(&session).unwrap();
@@ -381,12 +381,12 @@ mod tests {
         let e3 = confirmed_entry("extra");
         let journal_path = store.journal_path(&id);
         let mut f = fs::File::create(&journal_path).unwrap();
-        writeln!(f, "{}", serde_json::to_string(&Mutation::UpsertEntry(e3.clone())).unwrap())
+        writeln!(f, "{}", serde_json::to_string(&Mutation::UpsertTranscript(e3.clone())).unwrap())
             .unwrap();
 
         let loaded = store.load(&id).unwrap();
-        assert_eq!(loaded.entries.len(), 3);
-        assert_eq!(loaded.entries[2].text, "extra");
+        assert_eq!(loaded.items.len(), 3);
+        assert_eq!(loaded.items[2].text(), "extra");
     }
 
     #[test]
@@ -396,11 +396,11 @@ mod tests {
 
         let mut session = Session::new();
         let e = confirmed_entry("first");
-        apply(&mut session, Mutation::UpsertEntry(e));
+        apply(&mut session, Mutation::UpsertTranscript(e));
 
         let handle = store.create_handle(&session).unwrap();
         let e2 = confirmed_entry("second");
-        apply(&mut session, Mutation::UpsertEntry(e2.clone()));
+        apply(&mut session, Mutation::UpsertTranscript(e2.clone()));
 
         // Compact writes snapshot and truncates journal.
         handle.compact(&session);
@@ -411,8 +411,8 @@ mod tests {
         assert_eq!(journal_len, 0, "journal must be truncated after compact");
 
         let loaded = store.load(&id).unwrap();
-        assert_eq!(loaded.entries.len(), 2);
-        assert_eq!(loaded.entries[1].text, "second");
+        assert_eq!(loaded.items.len(), 2);
+        assert_eq!(loaded.items[1].text(), "second");
     }
 
     #[test]
@@ -423,7 +423,7 @@ mod tests {
         // Create a session with a non-empty journal (simulating a crash).
         let mut session = Session::new();
         apply(&mut session, Mutation::SetStatus(SessionStatus::Recording));
-        apply(&mut session, Mutation::UpsertEntry(confirmed_entry("crash")));
+        apply(&mut session, Mutation::UpsertTranscript(confirmed_entry("crash")));
 
         // Write snapshot at idle state.
         let base_session = Session::new();
@@ -434,7 +434,7 @@ mod tests {
         let journal_path = store.journal_path(&id);
         let mut jf = fs::File::create(&journal_path).unwrap();
         let m1 = Mutation::SetStatus(SessionStatus::Recording);
-        let m2 = Mutation::UpsertEntry(confirmed_entry("crash entry"));
+        let m2 = Mutation::UpsertTranscript(confirmed_entry("crash entry"));
         writeln!(jf, "{}", serde_json::to_string(&m1).unwrap()).unwrap();
         writeln!(jf, "{}", serde_json::to_string(&m2).unwrap()).unwrap();
         drop(jf);
@@ -448,8 +448,8 @@ mod tests {
         // Loaded session should be Ended with the entry.
         let loaded = store.load(&id).unwrap();
         assert_eq!(loaded.status, SessionStatus::Ended);
-        assert_eq!(loaded.entries.len(), 1);
-        assert_eq!(loaded.entries[0].text, "crash entry");
+        assert_eq!(loaded.items.len(), 1);
+        assert_eq!(loaded.items[0].text(), "crash entry");
     }
 
     #[test]
@@ -461,7 +461,7 @@ mod tests {
         for i in 0u64..3 {
             let mut s = Session::new();
             s.started_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + i * 1000);
-            apply(&mut s, Mutation::UpsertEntry(confirmed_entry(&format!("entry {i}"))));
+            apply(&mut s, Mutation::UpsertTranscript(confirmed_entry(&format!("entry {i}"))));
             store.write_snapshot_for(&s).unwrap();
         }
 
@@ -483,7 +483,7 @@ mod tests {
 
         // Session with entries — should appear.
         let mut s2 = Session::new();
-        apply(&mut s2, Mutation::UpsertEntry(confirmed_entry("hello")));
+        apply(&mut s2, Mutation::UpsertTranscript(confirmed_entry("hello")));
         store.write_snapshot_for(&s2).unwrap();
 
         let list = store.list();
@@ -497,7 +497,7 @@ mod tests {
         let store = make_store(&dir);
 
         let mut s = Session::new();
-        apply(&mut s, Mutation::UpsertEntry(confirmed_entry("hi")));
+        apply(&mut s, Mutation::UpsertTranscript(confirmed_entry("hi")));
         store.write_snapshot_for(&s).unwrap();
         let id = s.id.to_string();
 
@@ -512,7 +512,7 @@ mod tests {
         let store = make_store(&dir);
 
         let mut s = Session::new();
-        apply(&mut s, Mutation::UpsertEntry(confirmed_entry("hi")));
+        apply(&mut s, Mutation::UpsertTranscript(confirmed_entry("hi")));
         store.write_snapshot_for(&s).unwrap();
         let id = s.id.to_string();
 
@@ -531,7 +531,7 @@ mod tests {
         let id = session.id.to_string();
 
         let e = confirmed_entry("logged");
-        handle.append(&Mutation::UpsertEntry(e.clone()));
+        handle.append(&Mutation::UpsertTranscript(e.clone()));
 
         // Journal should have one line.
         let content = fs::read_to_string(store.journal_path(&id)).unwrap();
@@ -539,7 +539,7 @@ mod tests {
 
         // After compact, journal is empty.
         let mut session2 = session.clone();
-        apply(&mut session2, Mutation::UpsertEntry(e));
+        apply(&mut session2, Mutation::UpsertTranscript(e));
         handle.compact(&session2);
 
         let content2 = fs::read_to_string(store.journal_path(&id)).unwrap();
@@ -547,7 +547,7 @@ mod tests {
 
         // Snapshot should have the entry.
         let loaded = store.load(&id).unwrap();
-        assert_eq!(loaded.entries.len(), 1);
+        assert_eq!(loaded.items.len(), 1);
     }
 
     #[test]
@@ -557,7 +557,7 @@ mod tests {
         let store = make_store(&dir);
         let session = Session::new();
         let handle = store.create_handle(&session).unwrap();
-        handle.append(&Mutation::UpsertEntry(provisional_entry("draft")));
+        handle.append(&Mutation::UpsertTranscript(provisional_entry("draft")));
         // No assertion needed; just verify it doesn't panic.
     }
 }

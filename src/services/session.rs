@@ -46,7 +46,7 @@ impl SessionService {
                 }
             }
 
-            let event = {
+            let events = {
                 let mut s = self.session.lock().unwrap();
                 session::apply(&mut s, mutation)
             };
@@ -57,8 +57,8 @@ impl SessionService {
             };
             *self.handle.lock().unwrap() = new_handle;
 
-            if let Some(ev) = event {
-                self.sink.emit_session(&ev);
+            for ev in &events {
+                self.sink.emit_session(ev);
             }
             return;
         }
@@ -71,12 +71,12 @@ impl SessionService {
             }
         } // guard + borrow of mutation released here
 
-        let event = {
+        let events = {
             let mut s = self.session.lock().unwrap();
             session::apply(&mut s, mutation) // moves mutation
         };
-        if let Some(ev) = event {
-            self.sink.emit_session(&ev);
+        for ev in &events {
+            self.sink.emit_session(ev);
         }
     }
 

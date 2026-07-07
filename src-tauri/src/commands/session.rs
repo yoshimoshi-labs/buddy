@@ -3,7 +3,7 @@
 use tauri::State;
 
 use buddy::services::App;
-use buddy::session::{Anchor, Format, Mutation, Note, SessionSnapshotDto};
+use buddy::session::{Anchor, Format, Mutation, SessionSnapshotDto};
 use buddy::store::SessionMeta;
 
 fn parse_uuid(raw: &str) -> Result<uuid::Uuid, String> {
@@ -36,7 +36,7 @@ pub fn reset_transcript(state: State<'_, App>) {
 #[tauri::command]
 pub fn edit_entry(state: State<'_, App>, utterance_id: String, text: String) -> Result<(), String> {
     let id = parse_uuid(&utterance_id)?;
-    state.session.apply(Mutation::EditEntry { id, text });
+    state.session.apply(Mutation::EditItem { id, text });
     Ok(())
 }
 
@@ -45,26 +45,25 @@ pub fn edit_entry(state: State<'_, App>, utterance_id: String, text: String) -> 
 #[tauri::command]
 pub fn add_note(state: State<'_, App>, anchor: Option<String>, text: Option<String>) -> String {
     let id = uuid::Uuid::new_v4();
-    let note = Note {
+    state.session.apply(Mutation::AddNote {
         id,
         text: text.unwrap_or_default(),
-        anchor: Anchor::from_wire(anchor.as_deref()),
-    };
-    state.session.apply(Mutation::AddNote(note));
+        after: Anchor::from_wire(anchor.as_deref()),
+    });
     id.to_string()
 }
 
 #[tauri::command]
 pub fn update_note(state: State<'_, App>, id: String, text: String) -> Result<(), String> {
     let id = parse_uuid(&id)?;
-    state.session.apply(Mutation::UpdateNote { id, text });
+    state.session.apply(Mutation::EditItem { id, text });
     Ok(())
 }
 
 #[tauri::command]
 pub fn delete_note(state: State<'_, App>, id: String) -> Result<(), String> {
     let id = parse_uuid(&id)?;
-    state.session.apply(Mutation::DeleteNote { id });
+    state.session.apply(Mutation::DeleteItem { id });
     Ok(())
 }
 
@@ -73,7 +72,7 @@ pub fn move_note(state: State<'_, App>, id: String, anchor: Option<String>) -> R
     let id = parse_uuid(&id)?;
     state
         .session
-        .apply(Mutation::MoveNote { id, anchor: Anchor::from_wire(anchor.as_deref()) });
+        .apply(Mutation::MoveItem { id, after: Anchor::from_wire(anchor.as_deref()) });
     Ok(())
 }
 
