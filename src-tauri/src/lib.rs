@@ -58,6 +58,11 @@ pub fn run() {
             get_all_plugins,
             invoke_plugin,
             rerun_plugin,
+            list_sessions,
+            load_session,
+            rename_session,
+            delete_session,
+            export_session,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash
@@ -75,6 +80,9 @@ pub fn run() {
                     None
                 };
                 app.recording.stop_if_running();
+
+                // Compact the current session so it appears cleanly in history.
+                app.session.compact();
 
                 if let Some(text) = export_text {
                     if !text.is_empty() {

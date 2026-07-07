@@ -31,6 +31,7 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     phase,
     autoscroll,
     setAutoscroll,
+    recoveredCount,
     startRecording,
     stopRecording,
     togglePause,
@@ -45,6 +46,18 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     rerunThread,
     dismissThread,
   } = useSession(onPhaseChange)
+
+  useEffect(() => {
+    if (recoveredCount > 0) {
+      onToast(
+        recoveredCount === 1
+          ? '1 session was recovered from a previous crash.'
+          : `${recoveredCount} sessions were recovered from a previous crash.`,
+      )
+    }
+  // Only fire once on mount when recoveredCount is first set.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recoveredCount])
 
   const { plugins, pluginRender } = usePluginConfig()
 

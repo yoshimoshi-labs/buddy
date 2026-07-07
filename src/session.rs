@@ -131,6 +131,7 @@ impl LLMThread {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: Uuid,
     pub started_at: SystemTime,

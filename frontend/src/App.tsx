@@ -5,11 +5,12 @@ import TitleBar from './components/TitleBar'
 import Toast from './components/Toast'
 import Transcript from './screens/Transcript'
 import Settings from './screens/Settings'
+import Sessions from './screens/Sessions'
 import Onboarding from './screens/Onboarding'
 import type { RecordingPhase } from './session/types'
 import './App.css'
 
-type Screen = 'transcript' | 'settings' | 'onboarding'
+type Screen = 'transcript' | 'settings' | 'sessions' | 'onboarding'
 
 const STATUS_TEXT: Record<RecordingPhase, string> = {
   idle: 'Ready',
@@ -57,6 +58,7 @@ export default function App() {
           onToggleDark={() => setDark(d => !d)}
           onGoSettings={() => setScreen('settings')}
           onGoTranscript={() => setScreen('transcript')}
+          onGoSessions={() => setScreen('sessions')}
         />
       )}
 
@@ -71,6 +73,9 @@ export default function App() {
             <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
               <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} allowEditing={allowEditing} onSetAllowEditing={setAllowEditing} />
             </div>
+            {screen === 'sessions' && (
+              <Sessions onToast={showToast} />
+            )}
           </>
         )}
       </div>

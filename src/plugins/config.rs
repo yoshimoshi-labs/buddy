@@ -17,14 +17,57 @@ pub struct PluginsFile {
     pub plugins: Vec<PluginConfig>,
 }
 
+/// Returns the canonical path for `plugins.json`:
+/// `~/Library/Application Support/buddy/plugins.json` (data_dir on macOS).
+///
+/// On first call, if the file does not yet exist at the new location but does
+/// exist at the old location (`~/.config/buddy/plugins.json`), the file is
+/// migrated automatically. If migration fails, the old path is returned as a
+/// fallback. If neither exists, the new path is returned.
 pub fn plugins_file_path() -> PathBuf {
-    std::env::var("HOME")
+    let new_path = directories::BaseDirs::new()
+        .map(|d| d.data_dir().join("buddy").join("plugins.json"))
+        .unwrap_or_else(|| PathBuf::from("plugins.json"));
+
+    let old_path = std::env::var("HOME")
         .ok()
         .map(|home| PathBuf::from(home).join(".config").join("buddy").join("plugins.json"))
-        .unwrap_or_else(|| PathBuf::from("plugins.json"))
+        .unwrap_or_else(|| PathBuf::from("plugins.json"));
+
+    // Already at new location — done.
+    if new_path.exists() {
+        return new_path;
+    }
+
+    // Nothing at old location either — return new path for future writes.
+    if !old_path.exists() {
+        return new_path;
+    }
+
+    // One-time migration: copy old → new, then remove old.
+    if let Some(parent) = new_path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            log::warn!("plugins migration: create dir failed: {e}; falling back to old path");
+            return old_path;
+        }
+    }
+    if let Err(e) = std::fs::copy(&old_path, &new_path) {
+        log::warn!("plugins migration: copy failed: {e}; falling back to old path");
+        return old_path;
+    }
+    // Best-effort removal of the old file.
+    if let Err(e) = std::fs::remove_file(&old_path) {
+        log::warn!("plugins migration: could not remove old file: {e}");
+    }
+    log::info!(
+        "plugins.json migrated from {} to {}",
+        old_path.display(),
+        new_path.display()
+    );
+    new_path
 }
 
-/// Loads plugins from `~/.config/buddy/plugins.json`.
+/// Loads plugins from the canonical plugins.json location.
 /// Returns an empty vec when the file is absent; logs a warning on parse failure.
 pub fn load_plugins() -> Vec<PluginConfig> {
     let path = plugins_file_path();

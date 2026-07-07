@@ -17,6 +17,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::session::SessionEvent;
+use crate::store::SessionStore;
 
 pub use models::{ModelService, ModelStateEntry, ModelUiState};
 pub use plugins::PluginService;
@@ -46,6 +47,9 @@ pub struct App {
     pub models: Arc<ModelService>,
     pub plugins: PluginService,
     pub settings: Arc<SettingsService>,
+    pub store: Arc<SessionStore>,
+    /// Number of sessions recovered from crashed journals on startup.
+    pub recovered_count: usize,
     /// Set once at window close so in-flight async work bails out cleanly.
     pub shutting_down: Arc<AtomicBool>,
 }
@@ -53,7 +57,9 @@ pub struct App {
 impl App {
     pub fn new(sink: Arc<dyn EventSink>) -> Self {
         let settings = Arc::new(SettingsService::new());
-        let session = Arc::new(SessionService::new(Arc::clone(&sink)));
+        let store = Arc::new(SessionStore::new());
+        let recovered_count = store.compact_crashed();
+        let session = Arc::new(SessionService::new(Arc::clone(&sink), Arc::clone(&store)));
         let models = Arc::new(ModelService::new(Arc::clone(&settings), Arc::clone(&sink)));
         let recording = RecordingService::new(Arc::clone(&session));
         let plugins = PluginService::new(Arc::clone(&settings));
@@ -64,6 +70,8 @@ impl App {
             models,
             plugins,
             settings,
+            store,
+            recovered_count,
             shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }

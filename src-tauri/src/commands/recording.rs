@@ -28,6 +28,9 @@ pub fn stop_recording(state: State<'_, App>) -> Result<Option<String>, String> {
     // Blocks until the pipeline is torn down and the session is marked Idle.
     state.recording.stop()?;
 
+    // Compact the session snapshot so it is clean in history before any export.
+    state.session.compact();
+
     if state.settings.get().auto_export {
         let text = state.session.render(Format::Txt);
         if !text.is_empty() {

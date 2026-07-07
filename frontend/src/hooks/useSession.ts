@@ -38,6 +38,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   const [session, dispatch] = useReducer(sessionReducer, emptySession)
   const [threadViews, setThreadViews] = useState<Record<string, ThreadView>>({})
   const [autoscroll, setAutoscroll] = useState(true)
+  const [recoveredCount, setRecoveredCount] = useState(0)
   const intervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
 
   const startReveal = useCallback((thread: ThreadDto) => {
@@ -70,8 +71,11 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   useEffect(() => {
     const intervals = intervalsRef.current
-    invoke<SessionSnapshot>('get_session')
-      .then(snapshot => dispatch({ kind: 'session-replaced', session: snapshot }))
+    invoke<{ session: SessionSnapshot; recovered_count: number }>('get_session')
+      .then(result => {
+        dispatch({ kind: 'session-replaced', session: result.session })
+        setRecoveredCount(result.recovered_count)
+      })
       .catch(e => console.error('get_session failed:', e))
 
     const unlisten = listen<SessionEvent>('session-event', e => {
@@ -228,6 +232,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
     audioStatus: session.audioStatus,
     autoscroll,
     setAutoscroll,
+    recoveredCount,
     startRecording,
     stopRecording,
     togglePause,

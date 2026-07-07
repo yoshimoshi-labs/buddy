@@ -56,6 +56,14 @@ export type SessionEvent =
   | { kind: 'audio-status'; status: string }
   | { kind: 'session-replaced'; session: SessionSnapshot }
 
+export interface SessionMeta {
+  id: string
+  title: string
+  status: string
+  started_at_ms: number
+  entry_count: number
+}
+
 export type RecordingPhase = 'idle' | 'recording' | 'paused'
 
 /** A thread plus the view-only state (fake streaming reveal / dismissal). */
