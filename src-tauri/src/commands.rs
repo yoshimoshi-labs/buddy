@@ -784,17 +784,8 @@ pub async fn invoke_plugin(
                 .ok_or_else(|| format!("Plugin not found: {plugin_id}"))?
                 .clone();
 
-            let selection_text = if let Some(ref override_text) = selection.override_text {
-                override_text.clone()
-            } else if s.entries.is_empty() {
-                String::new()
-            } else {
-                let start = selection.start.min(s.entries.len() - 1);
-                let end = selection.end.min(s.entries.len() - 1);
-                s.entries[start..=end].iter().map(transcript::format_line).collect()
-            };
-
-            let prompt = plugin.template.replace("{{selection}}", &selection_text);
+            let selection_text = buddy::plugins::resolve_selection_text(&s.entries, &selection);
+            let prompt = buddy::plugins::expand_template(&plugin.template, &selection_text);
             (prompt, plugin.model.clone(), plugin.provider.clone(), plugin.name.clone())
         }
     };
