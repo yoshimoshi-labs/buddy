@@ -34,11 +34,11 @@ pub fn delete_plugin(state: State<'_, App>, plugin_id: String) -> Result<(), Str
 #[derive(Deserialize)]
 pub struct SelectionArg {
     #[serde(default)]
-    pub entry_ids: Vec<String>,
+    pub item_ids: Vec<String>,
     pub text: String,
 }
 
-fn parse_entry_ids(ids: &[String]) -> Vec<uuid::Uuid> {
+fn parse_item_ids(ids: &[String]) -> Vec<uuid::Uuid> {
     ids.iter().filter_map(|s| s.parse::<uuid::Uuid>().ok()).collect()
 }
 
@@ -89,7 +89,7 @@ pub async fn invoke_plugin(
     let thread_id = uuid::Uuid::new_v4();
     let anchor_val = Anchor::from_wire(anchor.as_deref());
     let selection_val =
-        Selection { entry_ids: parse_entry_ids(&selection.entry_ids), text: selection.text };
+        Selection { item_ids: parse_item_ids(&selection.item_ids), text: selection.text };
 
     // Emit placeholder so the frontend can show the streaming card immediately.
     let placeholder = LLMThread {

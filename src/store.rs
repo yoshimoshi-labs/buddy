@@ -203,7 +203,15 @@ impl SessionStore {
         let mut metas: Vec<SessionMeta> = ids
             .iter()
             .filter_map(|id| {
-                let session = self.read_snapshot(id).ok()?;
+                // Tolerate unparseable session dirs (e.g. pre-item-model
+                // files) so a stray old directory can't wedge startup.
+                let session = match self.read_snapshot(id) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        log::warn!("list: skipping unparseable session {id}: {e}");
+                        return None;
+                    }
+                };
                 // Filter out sessions that were never really used.
                 if session.items.is_empty() && session.status == SessionStatus::Idle {
                     return None;

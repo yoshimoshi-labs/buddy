@@ -109,11 +109,12 @@ impl Item {
     }
 }
 
-/// A selection resolved to a text snapshot plus the entry ids it came from,
-/// once, at invocation time — no index ranges to re-resolve later.
+/// A selection resolved to a text snapshot plus the item ids it came from,
+/// once, at invocation time — no index ranges to re-resolve later. Ids may
+/// point at transcript items or notes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Selection {
-    pub entry_ids: Vec<Uuid>,
+    pub item_ids: Vec<Uuid>,
     pub text: String,
 }
 
@@ -425,14 +426,14 @@ impl From<&Item> for ItemDto {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SelectionDto {
-    pub entry_ids: Vec<String>,
+    pub item_ids: Vec<String>,
     pub text: String,
 }
 
 impl From<&Selection> for SelectionDto {
     fn from(s: &Selection) -> Self {
         Self {
-            entry_ids: s.entry_ids.iter().map(|id| id.to_string()).collect(),
+            item_ids: s.item_ids.iter().map(|id| id.to_string()).collect(),
             text: s.text.clone(),
         }
     }
@@ -693,7 +694,7 @@ mod tests {
             plugin_id: "p".into(),
             plugin_name: "P".into(),
             anchor: Anchor::AfterItem(id2),
-            selection: Selection { entry_ids: vec![], text: "x".into() },
+            selection: Selection { item_ids: vec![], text: "x".into() },
             turns: vec![Turn::user("q")],
             provider: "anthropic".into(),
             model: "claude".into(),
@@ -744,7 +745,7 @@ mod tests {
             plugin_id: "summarize".into(),
             plugin_name: "Summarize".into(),
             anchor: Anchor::Top,
-            selection: Selection { entry_ids: vec![], text: "x".into() },
+            selection: Selection { item_ids: vec![], text: "x".into() },
             turns: vec![Turn::user("p"), Turn::assistant("r")],
             provider: "anthropic".into(),
             model: "claude".into(),

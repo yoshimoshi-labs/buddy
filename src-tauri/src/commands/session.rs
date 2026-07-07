@@ -1,4 +1,4 @@
-//! Session, notes, and export commands.
+//! Session, item, and export commands.
 
 use tauri::State;
 
@@ -26,53 +26,46 @@ pub fn get_session(state: State<'_, App>) -> GetSessionResponse {
     }
 }
 
-// ─── transcript mutations ───────────────────────────────────────────────────
+// ─── item mutations ─────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn reset_transcript(state: State<'_, App>) {
     state.session.apply(Mutation::Reset);
 }
 
+/// Note-specific because only notes are user-creatable; everything else is
+/// kind-agnostic. `after`: `None` = top, `Some(id)` = after that item.
 #[tauri::command]
-pub fn edit_entry(state: State<'_, App>, utterance_id: String, text: String) -> Result<(), String> {
-    let id = parse_uuid(&utterance_id)?;
-    state.session.apply(Mutation::EditItem { id, text });
-    Ok(())
-}
-
-// ─── notes ──────────────────────────────────────────────────────────────────
-
-#[tauri::command]
-pub fn add_note(state: State<'_, App>, anchor: Option<String>, text: Option<String>) -> String {
+pub fn add_note_item(state: State<'_, App>, after: Option<String>, text: Option<String>) -> String {
     let id = uuid::Uuid::new_v4();
     state.session.apply(Mutation::AddNote {
         id,
         text: text.unwrap_or_default(),
-        after: Anchor::from_wire(anchor.as_deref()),
+        after: Anchor::from_wire(after.as_deref()),
     });
     id.to_string()
 }
 
 #[tauri::command]
-pub fn update_note(state: State<'_, App>, id: String, text: String) -> Result<(), String> {
+pub fn update_item(state: State<'_, App>, id: String, text: String) -> Result<(), String> {
     let id = parse_uuid(&id)?;
     state.session.apply(Mutation::EditItem { id, text });
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_note(state: State<'_, App>, id: String) -> Result<(), String> {
+pub fn delete_item(state: State<'_, App>, id: String) -> Result<(), String> {
     let id = parse_uuid(&id)?;
     state.session.apply(Mutation::DeleteItem { id });
     Ok(())
 }
 
 #[tauri::command]
-pub fn move_note(state: State<'_, App>, id: String, anchor: Option<String>) -> Result<(), String> {
+pub fn move_item(state: State<'_, App>, id: String, after: Option<String>) -> Result<(), String> {
     let id = parse_uuid(&id)?;
     state
         .session
-        .apply(Mutation::MoveItem { id, after: Anchor::from_wire(anchor.as_deref()) });
+        .apply(Mutation::MoveItem { id, after: Anchor::from_wire(after.as_deref()) });
     Ok(())
 }
 
