@@ -6,18 +6,13 @@ import {
   lastAssistantText,
   promptText,
   type ActiveThread,
-  type EntryDto,
-  type NoteDto,
   type RecordingPhase,
   type SelectionDto,
   type SessionEvent,
   type SessionSnapshot,
   type ThreadDto,
+  type TranscriptItem,
 } from '../session/types'
-
-export type Line =
-  | { kind: 'transcript'; id: string; entry: EntryDto; entryIndex: number; entryId: string }
-  | { kind: 'note'; id: string; note: NoteDto }
 
 /** View-only overlay for a thread: real streaming state + dismissal. */
 interface ThreadView {
@@ -28,7 +23,7 @@ interface ThreadView {
 }
 
 export interface InvokeArgs {
-  entry_ids: string[]
+  item_ids: string[]
   text: string
   anchor: string | null
 }
@@ -114,25 +109,11 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
     [session.threads, threadViews],
   )
 
-  const lines = useMemo<Line[]>(() => {
-    const result: Line[] = []
-    for (const note of session.notes.filter((n: NoteDto) => n.anchor === null)) {
-      result.push({ kind: 'note', id: note.id, note })
-    }
-    session.entries.forEach((entry: EntryDto, i: number) => {
-      result.push({
-        kind: 'transcript',
-        id: entry.utterance_id,
-        entry,
-        entryIndex: i,
-        entryId: entry.utterance_id,
-      })
-      for (const note of session.notes.filter((n: NoteDto) => n.anchor === entry.utterance_id)) {
-        result.push({ kind: 'note', id: note.id, note })
-      }
-    })
-    return result
-  }, [session.entries, session.notes])
+  // Transcript items only — for word count / provisional checks.
+  const entries = useMemo<TranscriptItem[]>(
+    () => session.items.filter((i): i is TranscriptItem => i.kind === 'transcript'),
+    [session.items],
+  )
 
   // ─── command wrappers ────────────────────────────────────────────────────
 
@@ -161,25 +142,21 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
     [],
   )
 
-  const editEntry = useCallback((id: string, text: string) => {
-    invoke('edit_entry', { utteranceId: id, text }).catch(e => console.error('edit_entry failed:', e))
-  }, [])
-
   const addNote = useCallback(
-    (anchor: string | null): Promise<string> => invoke<string>('add_note', { anchor, text: '' }),
+    (after: string | null): Promise<string> => invoke<string>('add_note_item', { after, text: '' }),
     [],
   )
 
-  const updateNote = useCallback((id: string, text: string) => {
-    invoke('update_note', { id, text }).catch(e => console.error('update_note failed:', e))
+  const updateItem = useCallback((id: string, text: string) => {
+    invoke('update_item', { id, text }).catch(e => console.error('update_item failed:', e))
   }, [])
 
-  const deleteNote = useCallback((id: string) => {
-    invoke('delete_note', { id }).catch(e => console.error('delete_note failed:', e))
+  const deleteItem = useCallback((id: string) => {
+    invoke('delete_item', { id }).catch(e => console.error('delete_item failed:', e))
   }, [])
 
-  const moveNote = useCallback((id: string, anchor: string | null) => {
-    invoke('move_note', { id, anchor }).catch(e => console.error('move_note failed:', e))
+  const moveItem = useCallback((id: string, after: string | null) => {
+    invoke('move_item', { id, after }).catch(e => console.error('move_item failed:', e))
   }, [])
 
   const invokePlugin = useCallback(
@@ -189,7 +166,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
       customPrompt?: string,
       onError?: (msg: string) => void,
     ) => {
-      const sel: SelectionDto = { entry_ids: selection.entry_ids, text: selection.text }
+      const sel: SelectionDto = { item_ids: selection.item_ids, text: selection.text }
       try {
         await invoke('invoke_plugin', {
           pluginId,
@@ -224,10 +201,9 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   return {
     session,
-    entries: session.entries,
-    notes: session.notes,
+    items: session.items,
+    entries,
     threads,
-    lines,
     phase,
     audioStatus: session.audioStatus,
     autoscroll,
@@ -238,11 +214,10 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
     togglePause,
     resetTranscript,
     exportTranscript,
-    editEntry,
     addNote,
-    updateNote,
-    deleteNote,
-    moveNote,
+    updateItem,
+    deleteItem,
+    moveItem,
     invokePlugin,
     rerunThread,
     dismissThread,

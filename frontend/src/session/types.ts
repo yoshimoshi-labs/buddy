@@ -11,6 +11,9 @@ export type ItemDto =
     }
   | { kind: 'note'; id: string; text: string }
 
+export type TranscriptItem = Extract<ItemDto, { kind: 'transcript' }>
+export type NoteItem = Extract<ItemDto, { kind: 'note' }>
+
 export interface SelectionDto {
   item_ids: string[]
   text: string

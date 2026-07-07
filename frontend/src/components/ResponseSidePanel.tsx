@@ -10,7 +10,7 @@ interface Props {
 }
 
 function rangeLabel(thread: ActiveThread): string {
-  const n = thread.selection.entry_ids.length
+  const n = thread.selection.item_ids.length
   if (n <= 1) return '1 line'
   return `${n} lines`
 }

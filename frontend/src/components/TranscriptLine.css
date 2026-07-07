@@ -66,3 +66,39 @@
   min-height: 1.5em;
   field-sizing: content;
 }
+
+.tl-delete {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--subtext);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.1s;
+  align-self: center;
+}
+
+.tl-toolbar:hover .tl-delete,
+.tl-minimal:hover .tl-delete {
+  opacity: 0.5;
+}
+
+.tl-delete:hover {
+  opacity: 1 !important;
+  background: color-mix(in srgb, #ff453a 15%, transparent);
+  color: #ff453a;
+}
+
+.tl-minimal {
+  position: relative;
+}
+
+.tl-minimal .tl-delete {
+  position: absolute;
+  top: 9px;
+  right: 0;
+}

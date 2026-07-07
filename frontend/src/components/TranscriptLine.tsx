@@ -1,12 +1,12 @@
 import { useState, useRef, useEffect } from 'react'
 import './TranscriptLine.css'
-import type { EntryDto as TranscriptEntry, ActiveThread } from '../session/types'
+import type { TranscriptItem, ActiveThread } from '../session/types'
 import type { PluginConfig } from '../plugins/types'
 import LineRow from './LineRow'
 import LLMThreadCard from './LLMThreadCard'
 
 interface Props {
-  entry: TranscriptEntry
+  item: TranscriptItem
   variant: 'toolbar' | 'minimal'
   lineIndex: number
   isSelected?: boolean
@@ -20,7 +20,8 @@ interface Props {
   onCopy?: () => void
   onRerunThread?: (id: string) => void
   onDismissThread?: (id: string) => void
-  onEditEntry?: (id: string, text: string) => void
+  onEditItem?: (id: string, text: string) => void
+  onDeleteItem?: (id: string) => void
 }
 
 const SPEAKER_COLORS: Record<string, string> = {
@@ -33,7 +34,7 @@ function speakerColor(speaker: string): string {
 }
 
 export default function TranscriptLine({
-  entry,
+  item,
   variant,
   lineIndex,
   isSelected = false,
@@ -47,10 +48,11 @@ export default function TranscriptLine({
   onCopy,
   onRerunThread,
   onDismissThread,
-  onEditEntry,
+  onEditItem,
+  onDeleteItem,
 }: Props) {
-  const color = speakerColor(entry.speaker)
-  const isProvisional = entry.state === 'provisional'
+  const color = speakerColor(item.speaker)
+  const isProvisional = item.state === 'provisional'
   const textStyle = {
     opacity: isProvisional ? 0.55 : 1,
     fontStyle: isProvisional ? 'italic' : 'normal',
@@ -70,14 +72,14 @@ export default function TranscriptLine({
   function handleDoubleClick(e: React.MouseEvent) {
     if (!allowEditing || isProvisional) return
     e.stopPropagation()
-    setDraft(entry.text)
+    setDraft(item.text)
     setEditing(true)
   }
 
   function commitEdit() {
     const trimmed = draft.trim()
-    if (trimmed && trimmed !== entry.text) {
-      onEditEntry?.(entry.utterance_id, trimmed)
+    if (trimmed && trimmed !== item.text) {
+      onEditItem?.(item.id, trimmed)
     }
     setEditing(false)
   }
@@ -100,13 +102,23 @@ export default function TranscriptLine({
     />
   ))
 
+  // Delete only when confirmed: deleting a provisional item would resurrect it
+  // when the pipeline sends the confirmed upsert for the same utterance.
+  const deleteBtn = !isProvisional && onDeleteItem ? (
+    <button
+      className="tl-delete"
+      title="Delete line"
+      onClick={e => { e.stopPropagation(); onDeleteItem(item.id) }}
+    >×</button>
+  ) : null
+
   const content = variant === 'toolbar' ? (
     <div
       className="tl-toolbar"
       onDoubleClick={handleDoubleClick}
     >
       <span className="tl-pill" style={{ background: color + '22', color }}>
-        {entry.speaker}
+        {item.speaker}
       </span>
       {editing ? (
         <textarea
@@ -119,12 +131,13 @@ export default function TranscriptLine({
           onClick={e => e.stopPropagation()}
         />
       ) : (
-        <span className="tl-text" style={textStyle}>{entry.text}</span>
+        <span className="tl-text" style={textStyle}>{item.text}</span>
       )}
+      {deleteBtn}
     </div>
   ) : (
     <div className="tl-minimal" onDoubleClick={handleDoubleClick}>
-      <div className="tl-speaker-label" style={{ color }}>{entry.speaker}</div>
+      <div className="tl-speaker-label" style={{ color }}>{item.speaker}</div>
       {editing ? (
         <textarea
           ref={textareaRef}
@@ -136,8 +149,9 @@ export default function TranscriptLine({
           onClick={e => e.stopPropagation()}
         />
       ) : (
-        <div className="tl-text-minimal" style={textStyle}>{entry.text}</div>
+        <div className="tl-text-minimal" style={textStyle}>{item.text}</div>
       )}
+      {deleteBtn}
     </div>
   )
 

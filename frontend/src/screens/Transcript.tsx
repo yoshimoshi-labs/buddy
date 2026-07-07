@@ -4,7 +4,7 @@ import TranscriptLine from '../components/TranscriptLine'
 import NoteCard from '../components/NoteCard'
 import LLMThreadCard from '../components/LLMThreadCard'
 import ResponseSidePanel from '../components/ResponseSidePanel'
-import { useSession, type Line, type InvokeArgs } from '../hooks/useSession'
+import { useSession, type InvokeArgs } from '../hooks/useSession'
 import { usePluginConfig } from '../hooks/usePluginConfig'
 import type { RecordingPhase } from '../session/types'
 
@@ -16,7 +16,7 @@ interface Props {
   allowEditing?: boolean
 }
 
-/** A line-index selection over the interleaved `lines`, plus the joined text. */
+/** An index selection over `items`, plus the joined text. */
 interface Selection {
   start: number
   end: number
@@ -25,9 +25,8 @@ interface Selection {
 
 export default function Transcript({ onToast, onPhaseChange, onWordCountChange, variant = 'toolbar', allowEditing = false }: Props) {
   const {
+    items,
     entries,
-    lines,
-    notes,
     threads,
     phase,
     autoscroll,
@@ -38,11 +37,10 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
     togglePause,
     resetTranscript,
     exportTranscript,
-    editEntry,
     addNote,
-    updateNote,
-    deleteNote,
-    moveNote,
+    updateItem,
+    deleteItem,
+    moveItem,
     invokePlugin,
     rerunThread,
     dismissThread,
@@ -87,7 +85,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
     function onUp() {
       const key = dropTargetRef.current
-      if (key !== null) moveNote(draggingNoteId!, key === 'top' ? null : key)
+      if (key !== null) moveItem(draggingNoteId!, key === 'top' ? null : key)
       setTarget(null)
       setDraggingNoteId(null)
     }
@@ -98,7 +96,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [draggingNoteId, moveNote])
+  }, [draggingNoteId, moveItem])
 
   const [selection, setSelection] = useState<Selection | null>(null)
   // anchor = where selection started; cursor = the moving end (for keyboard nav)
@@ -114,8 +112,8 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
   const scrollRef = useRef<HTMLDivElement>(null)
 
   function computeSelectedText(start: number, end: number): string {
-    return lines.slice(start, end + 1)
-      .map((l: Line) => l.kind === 'transcript' ? l.entry.text : l.note.text)
+    return items.slice(start, end + 1)
+      .map(i => i.text)
       .join('\n')
   }
 
@@ -131,10 +129,10 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
   /** Resolve the current selection to the backend invocation payload. */
   function resolveInvokeArgs(sel: Selection): InvokeArgs {
-    const slice = lines.slice(sel.start, sel.end + 1)
-    const entry_ids = slice.filter(l => l.kind === 'transcript').map(l => (l as Extract<Line, { kind: 'transcript' }>).entryId)
-    const lastEntry = [...slice].reverse().find(l => l.kind === 'transcript') as Extract<Line, { kind: 'transcript' }> | undefined
-    return { entry_ids, text: sel.text, anchor: lastEntry ? lastEntry.entryId : null }
+    const slice = items.slice(sel.start, sel.end + 1)
+    const item_ids = slice.map(i => i.id)
+    const last = slice[slice.length - 1]
+    return { item_ids, text: sel.text, anchor: last ? last.id : null }
   }
 
   function runPlugin(pluginId: string) {
@@ -161,7 +159,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
       setSelection({ start: lineIndex, end: lineIndex, text: computeSelectedText(lineIndex, lineIndex) })
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchorLine, lines])
+  }, [anchorLine, items])
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -196,17 +194,16 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
       if (e.key === 'n' && e.metaKey) {
         e.preventDefault()
-        // Anchor after the cursor line, or at the end if nothing is selected.
-        let anchor: string | null = entries.length ? entries[entries.length - 1].utterance_id : null
-        if (cursorLine !== null && lines[cursorLine]) {
-          const line = lines[cursorLine]
-          anchor = line.kind === 'transcript' ? line.entryId : line.note.anchor
+        // Anchor after the cursor item, or at the end if nothing is selected.
+        let anchor: string | null = items.length ? items[items.length - 1].id : null
+        if (cursorLine !== null && items[cursorLine]) {
+          anchor = items[cursorLine].id
         }
         addNote(anchor).then(id => setNewNoteId(id))
         return
       }
 
-      if (e.key === 's' && e.metaKey && lines.length > 0) {
+      if (e.key === 's' && e.metaKey && items.length > 0) {
         e.preventDefault()
         setAnchorLine(0)
         setCursorLine(0)
@@ -214,11 +211,11 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
         return
       }
 
-      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && cursorLine !== null && lines.length > 0) {
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && cursorLine !== null && items.length > 0) {
         e.preventDefault()
         const newCursor = e.key === 'ArrowUp'
           ? Math.max(0, cursorLine - 1)
-          : Math.min(lines.length - 1, cursorLine + 1)
+          : Math.min(items.length - 1, cursorLine + 1)
         if (newCursor === cursorLine) return
 
         if (e.shiftKey) {
@@ -237,7 +234,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, cursorLine, anchorLine, lines, phase, togglePause, entries])
+  }, [selection, cursorLine, anchorLine, items, phase, togglePause])
 
   // Scroll cursor line into view when navigating with keyboard
   useEffect(() => {
@@ -246,17 +243,15 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [cursorLine])
 
-  const hasLines = entries.length > 0
-  const hasNotes = notes.length > 0
+  const hasLines = items.length > 0
   const isLive = phase === 'recording'
   const isPaused = phase === 'paused'
-  const showLines = hasLines || hasNotes || isLive || isPaused
+  const showLines = hasLines || isLive || isPaused
   const showEmpty = !showLines && phase === 'idle'
-  const showControls = hasLines || hasNotes || isLive || isPaused
+  const showControls = hasLines || isLive || isPaused
   const showStop = isLive || isPaused
-  const showResetExport = !isLive && !isPaused && (hasLines || hasNotes)
+  const showResetExport = !isLive && !isPaused && hasLines
 
-  const hasProvisional = entries.some(e => e.state === 'provisional')
   const wordCount = entries
     .filter(e => e.state === 'confirmed')
     .reduce((n, e) => n + e.text.split(' ').filter(Boolean).length, 0)
@@ -270,7 +265,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
       const el = scrollRef.current
       el.scrollTop = el.scrollHeight
     }
-  }, [entries, autoscroll])
+  }, [items, autoscroll])
 
   function handleScroll() {
     const el = scrollRef.current
@@ -355,7 +350,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                   onDismiss={dismissThread}
                 />
               ))}
-              {/* Drop zone before all entries */}
+              {/* Drop zone before all items */}
               <NoteZone
                 anchorKey="top"
                 droppable={draggingNoteId !== null}
@@ -363,51 +358,58 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                 isDropTarget={dropTargetKey === 'top'}
                 onAdd={() => addNote(null).then(id => setNewNoteId(id))}
               />
-              {lines.map((line, lineIndex) => {
+              {items.map((item, lineIndex) => {
                 const isSelected = selection !== null && lineIndex >= selection.start && lineIndex <= selection.end
                 const showActionBar = selection !== null && lineIndex === selection.start
+                const lineThreads = pluginRender === 'inline'
+                  ? threads.filter(t => t.visible && t.anchor === item.id)
+                  : []
 
-                if (line.kind === 'note') {
+                if (item.kind === 'note') {
                   return (
-                    <div key={line.id}>
+                    <div key={item.id}>
                       <NoteCard
-                        note={line.note}
+                        note={item}
                         variant={variant}
                         lineIndex={lineIndex}
-                        isDragging={draggingNoteId === line.id}
-                        autoFocus={newNoteId === line.id}
+                        isDragging={draggingNoteId === item.id}
+                        autoFocus={newNoteId === item.id}
                         isSelected={isSelected}
                         showActionBar={showActionBar}
                         plugins={plugins}
                         flipDown={lineIndex <= 1}
                         onLineClick={handleLineClick}
-                        onUpdate={updateNote}
-                        onDelete={deleteNote}
+                        onUpdate={updateItem}
+                        onDelete={deleteItem}
                         onDragStart={(_e, id) => setDraggingNoteId(id)}
                         onRunPlugin={runPlugin}
                         onRunCustom={runCustom}
                         onCopy={() => navigator.clipboard.writeText(selection?.text ?? '').then(() => onToast('Copied!'))}
                       />
+                      {lineThreads.map(t => (
+                        <LLMThreadCard
+                          key={t.id}
+                          thread={t}
+                          onRerun={(id) => rerunThread(id, onToast)}
+                          onDismiss={dismissThread}
+                        />
+                      ))}
                       <NoteZone
-                        anchorKey={`note-${line.id}`}
-                        droppable={false}
+                        anchorKey={item.id}
+                        droppable={draggingNoteId !== null && draggingNoteId !== item.id}
                         isDragging={!!draggingNoteId}
-                        isDropTarget={false}
-                        onAdd={() => addNote(line.note.anchor).then(id => setNewNoteId(id))}
+                        isDropTarget={dropTargetKey === item.id}
+                        onAdd={() => addNote(item.id).then(id => setNewNoteId(id))}
                       />
                     </div>
                   )
                 }
 
-                // transcript line
-                const lineThreads = pluginRender === 'inline'
-                  ? threads.filter(t => t.visible && t.anchor === line.entryId)
-                  : []
-
+                // transcript item
                 return (
-                  <div key={line.id}>
+                  <div key={item.id}>
                     <TranscriptLine
-                      entry={line.entry}
+                      item={item}
                       variant={variant}
                       lineIndex={lineIndex}
                       isSelected={isSelected}
@@ -421,14 +423,15 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                       onCopy={() => navigator.clipboard.writeText(selection?.text ?? '').then(() => onToast('Copied!'))}
                       onRerunThread={(id) => rerunThread(id, onToast)}
                       onDismissThread={dismissThread}
-                      onEditEntry={editEntry}
+                      onEditItem={updateItem}
+                      onDeleteItem={deleteItem}
                     />
                     <NoteZone
-                      anchorKey={line.entryId}
+                      anchorKey={item.id}
                       droppable={draggingNoteId !== null}
                       isDragging={!!draggingNoteId}
-                      isDropTarget={dropTargetKey === line.entryId}
-                      onAdd={() => addNote(line.entryId).then(id => setNewNoteId(id))}
+                      isDropTarget={dropTargetKey === item.id}
+                      onAdd={() => addNote(item.id).then(id => setNewNoteId(id))}
                     />
                   </div>
                 )

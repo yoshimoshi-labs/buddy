@@ -186,16 +186,16 @@ export default function Sessions({ onToast }: Props) {
                     {loadingId === meta.id ? (
                       <span className="session-transcript-loading">Loading…</span>
                     ) : expandedSession ? (
-                      expandedSession.entries.length === 0 ? (
+                      expandedSession.items.length === 0 ? (
                         <span className="session-transcript-empty">No transcript entries.</span>
                       ) : (
                         <div className="session-transcript-entries">
-                          {expandedSession.entries.map(entry => (
-                            <div key={entry.utterance_id} className="session-transcript-entry">
+                          {expandedSession.items.map(item => (
+                            <div key={item.id} className="session-transcript-entry">
                               <span className="session-transcript-entry-speaker">
-                                {entry.speaker}:
+                                {item.kind === 'transcript' ? item.speaker : 'note'}:
                               </span>
-                              {entry.text}
+                              {item.text}
                             </div>
                           ))}
                         </div>

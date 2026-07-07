@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
 import './NoteCard.css'
-import type { NoteDto } from '../session/types'
+import type { NoteItem } from '../session/types'
 import type { PluginConfig } from '../plugins/types'
 import LineRow from './LineRow'
 
 interface Props {
-  note: NoteDto
+  note: NoteItem
   variant: 'toolbar' | 'minimal'
   lineIndex: number
   isDragging: boolean
