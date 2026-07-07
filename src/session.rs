@@ -827,6 +827,28 @@ mod tests {
     }
 
     #[test]
+    fn render_md_follows_item_order() {
+        let mut s = Session::new();
+        s.title = "Test Session".into();
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "top note".into() }));
+        s.items.push(Item::Transcript(fixed_entry("first")));
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "after first".into() }));
+        s.items.push(Item::Transcript(fixed_entry("second")));
+        // Empty notes are skipped.
+        s.items.push(Item::Note(NoteItem { id: Uuid::new_v4(), text: "".into() }));
+
+        let out = render(&s, Format::Md);
+        assert_eq!(
+            out,
+            "# Test Session\n\n\
+             > top note\n\n\
+             **You:** first\n\n\
+             > after first\n\n\
+             **You:** second\n\n"
+        );
+    }
+
+    #[test]
     fn render_txt_empty_session_is_empty() {
         let s = Session::new();
         assert_eq!(render(&s, Format::Txt), "");
