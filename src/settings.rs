@@ -82,6 +82,8 @@ pub struct Settings {
     pub transcript_variant: String,
     #[serde(default)]
     pub disabled_plugins: Vec<String>,
+    #[serde(default)]
+    pub allow_preview: bool,
 }
 
 fn default_plugin_render() -> String {
@@ -113,6 +115,7 @@ impl Default for Settings {
             allow_editing: false,
             transcript_variant: default_transcript_variant(),
             disabled_plugins: Vec::new(),
+            allow_preview: false,
         }
     }
 }

@@ -28,6 +28,7 @@ interface SettingsData {
   selected_apps: string[]
   confirmed_model: string
   preview_model: string
+  allow_preview: boolean
   onboarding_complete: boolean
   custom_models: unknown[]
   plugin_render: string
@@ -48,7 +49,7 @@ interface Props {
 
 export default function Settings({ onToast, transcriptVariant, onSetVariant, allowEditing, onSetAllowEditing }: Props) {
   const [expanded, setExpanded] = useState({
-    model: true,
+    models: true,
     capture: true,
     permissions: true,
     storage: true,
@@ -113,6 +114,17 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
       }
       return next
     })
+  }
+
+  async function handleToggleAllowPreview() {
+    if (!settings) return
+    try {
+      const updated = { ...settings, allow_preview: !settings.allow_preview }
+      await invoke('save_settings', { newSettings: updated })
+      setSettings(updated)
+    } catch (e) {
+      onToast(String(e))
+    }
   }
 
   async function handleDownload(modelId: string) {
@@ -265,6 +277,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
   }
 
   const activeModelEntry = modelStates.find(m => m.id === settings?.confirmed_model)
+  const readyModels = modelStates.filter(m => m.state.status === 'ready')
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary = selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`
 
@@ -272,27 +285,84 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     <div className="settings-screen">
       <div className="settings-inner">
 
-        {/* ── Transcription Model ─────────────────────────────────── */}
+        {/* ── Models ──────────────────────────────────────────────── */}
         <section className="settings-section">
-          <div className="settings-section-header" onClick={() => toggleSection('model')}>
-            <span className="settings-section-label">Transcription Model</span>
-            <span className="settings-section-summary">{activeModelEntry?.display ?? '—'}</span>
+          <div className="settings-section-header" onClick={() => toggleSection('models')}>
+            <span className="settings-section-label">Models</span>
+            <span className="settings-section-summary">
+              {readyModels.length > 0 ? `${readyModels.length} installed` : 'None installed'}
+            </span>
             <div className="settings-flex-gap" />
-            <span className={`settings-chevron${expanded.model ? ' open' : ''}`}>▶</span>
+            <span className={`settings-chevron${expanded.models ? ' open' : ''}`}>▶</span>
           </div>
-          {expanded.model && (
+          {expanded.models && (
             <ModelsSection
               modelStates={modelStates}
               confirmedModel={settings?.confirmed_model ?? ''}
               previewModel={settings?.preview_model ?? 'moonshine-tiny'}
+              allowPreview={settings?.allow_preview ?? false}
               onDownload={handleDownload}
               onDelete={handleDelete}
-              onSwap={handleSwap}
-              onSwapPreview={handleSwapPreview}
               onRemoveCustom={handleRemoveCustom}
               onSaveCustom={handleSaveCustom}
               onToast={onToast}
             />
+          )}
+        </section>
+
+        {/* ── Transcription model ──────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" style={{ cursor: 'default' }}>
+            <span className="settings-section-label">Transcription model</span>
+            <span className="settings-section-summary">{activeModelEntry?.display ?? '—'}</span>
+          </div>
+          <div className="settings-card">
+            <div className="storage-row">
+              <span className="storage-label">Model</span>
+              <div className="settings-flex-gap" />
+              <select
+                className="storage-select"
+                value={settings?.confirmed_model ?? ''}
+                onChange={e => handleSwap(e.target.value)}
+                disabled={readyModels.length === 0}
+              >
+                {readyModels.length === 0 && <option value="">No models installed</option>}
+                {readyModels.map(m => (
+                  <option key={m.id} value={m.id}>{m.display}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Allow Preview ────────────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" style={{ cursor: 'default' }}>
+            <span className="settings-section-label">Allow Preview</span>
+            <div className="settings-flex-gap" />
+            <button
+              className={`toggle-switch${settings?.allow_preview ? ' toggle-switch--on' : ''}`}
+              onClick={handleToggleAllowPreview}
+            />
+          </div>
+          {settings?.allow_preview && (
+            <div className="settings-card anim">
+              <div className="storage-row">
+                <span className="storage-label">Preview model</span>
+                <div className="settings-flex-gap" />
+                <select
+                  className="storage-select"
+                  value={settings?.preview_model ?? ''}
+                  onChange={e => handleSwapPreview(e.target.value)}
+                  disabled={readyModels.length === 0}
+                >
+                  {readyModels.length === 0 && <option value="">No models installed</option>}
+                  {readyModels.map(m => (
+                    <option key={m.id} value={m.id}>{m.display}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
           )}
         </section>
 
