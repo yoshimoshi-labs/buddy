@@ -114,6 +114,12 @@ impl SessionService {
         f(&self.session.lock().unwrap())
     }
 
+    /// Emit a raw session event that does NOT mutate session state.
+    /// Used for streaming thread-delta and thread-error events.
+    pub fn emit_raw(&self, event: &SessionEvent) {
+        self.sink.emit_session(event);
+    }
+
     /// Write the current snapshot and truncate the journal (called on stop/close).
     pub fn compact(&self) {
         let s = self.session.lock().unwrap();

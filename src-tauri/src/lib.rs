@@ -56,6 +56,8 @@ pub fn run() {
             check_permissions,
             get_plugins,
             get_all_plugins,
+            save_plugin,
+            delete_plugin,
             invoke_plugin,
             rerun_plugin,
             list_sessions,

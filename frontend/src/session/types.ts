@@ -51,6 +51,13 @@ export type SessionEvent =
   | { kind: 'entry-edited'; id: string; text: string }
   | { kind: 'note-upserted'; note: NoteDto }
   | { kind: 'note-deleted'; id: string }
+  /** Emitted when streaming begins; the thread has only a user turn. */
+  | { kind: 'thread-started'; thread: ThreadDto }
+  /** Incremental text chunk from an in-flight LLM call. */
+  | { kind: 'thread-delta'; thread_id: string; delta: string }
+  /** The LLM call failed; streaming stops. */
+  | { kind: 'thread-error'; thread_id: string; error: string }
+  /** Final, complete thread after streaming finishes. */
   | { kind: 'thread-upserted'; thread: ThreadDto }
   | { kind: 'status-changed'; status: string }
   | { kind: 'audio-status'; status: string }
@@ -66,14 +73,16 @@ export interface SessionMeta {
 
 export type RecordingPhase = 'idle' | 'recording' | 'paused'
 
-/** A thread plus the view-only state (fake streaming reveal / dismissal). */
+/** A thread plus the view-only state (real streaming / dismissal). */
 export interface ActiveThread extends ThreadDto {
-  /** The revealed portion of the latest assistant turn. */
+  /** The accumulated streaming text, or the last assistant turn when done. */
   response: string
   /** The originating user prompt (first user turn). */
   prompt: string
   streaming: boolean
   visible: boolean
+  /** Set when the LLM call failed mid-stream. */
+  error: boolean
 }
 
 /** Last assistant turn's text, or empty string. */

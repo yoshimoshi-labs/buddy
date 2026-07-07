@@ -760,3 +760,67 @@
   color: var(--subtext);
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
 }
+
+.plugin-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.plugin-builtin-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--subtext);
+  background: var(--surface2, rgba(0,0,0,0.05));
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 4px;
+}
+
+.plugin-row--form {
+  align-items: flex-start;
+  padding: 12px 16px;
+}
+
+.plugin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.plugin-form-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.plugin-form-label {
+  font-size: 12px;
+  color: var(--subtext);
+  min-width: 64px;
+  text-align: right;
+}
+
+.plugin-form-input {
+  flex: 1;
+  background: var(--input-bg, rgba(0,0,0,0.04));
+  border: 1px solid var(--border, rgba(0,0,0,0.1));
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 13px;
+  color: var(--text);
+  outline: none;
+}
+
+.plugin-form-input:focus {
+  border-color: var(--accent);
+}
+
+.plugin-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

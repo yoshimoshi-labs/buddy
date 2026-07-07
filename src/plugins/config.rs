@@ -8,7 +8,7 @@ pub struct PluginConfig {
     pub name: String,
     pub provider: String,
     pub model: String,
-    /// Prompt template — must contain `{{selection}}`.
+    /// Prompt template. May contain `{{selection}}` and/or `{{prompt}}`.
     pub template: String,
 }
 
@@ -65,6 +65,18 @@ pub fn plugins_file_path() -> PathBuf {
         new_path.display()
     );
     new_path
+}
+
+/// Write `plugins` to `plugins.json`, creating the file and parent dirs as needed.
+pub fn save_plugins(plugins: &[PluginConfig]) -> anyhow::Result<()> {
+    let path = plugins_file_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = PluginsFile { plugins: plugins.to_vec() };
+    let data = serde_json::to_string_pretty(&file)?;
+    std::fs::write(&path, data)?;
+    Ok(())
 }
 
 /// Loads plugins from the canonical plugins.json location.

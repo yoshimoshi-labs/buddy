@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { emptySession, phaseOf, sessionReducer } from '../session/reducer'
@@ -15,17 +15,16 @@ import {
   type ThreadDto,
 } from '../session/types'
 
-const STREAM_INTERVAL_MS = 55
-
 export type Line =
   | { kind: 'transcript'; id: string; entry: EntryDto; entryIndex: number; entryId: string }
   | { kind: 'note'; id: string; note: NoteDto }
 
-/** View-only overlay for a thread: fake-streaming reveal + dismissal. */
+/** View-only overlay for a thread: real streaming state + dismissal. */
 interface ThreadView {
   response: string
   streaming: boolean
   visible: boolean
+  error: boolean
 }
 
 export interface InvokeArgs {
@@ -39,38 +38,34 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   const [threadViews, setThreadViews] = useState<Record<string, ThreadView>>({})
   const [autoscroll, setAutoscroll] = useState(true)
   const [recoveredCount, setRecoveredCount] = useState(0)
-  const intervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
 
-  const startReveal = useCallback((thread: ThreadDto) => {
-    const full = lastAssistantText(thread)
-    const words = full.split(' ')
-    let idx = 0
+  const startStreaming = useCallback((threadId: string) => {
     setThreadViews(v => ({
       ...v,
-      [thread.id]: { response: '', streaming: true, visible: true },
+      [threadId]: { response: '', streaming: true, visible: true, error: false },
     }))
-    const prev = intervalsRef.current.get(thread.id)
-    if (prev) clearInterval(prev)
-    const iv = setInterval(() => {
-      idx++
-      setThreadViews(v => ({
+  }, [])
+
+  const appendDelta = useCallback((threadId: string, delta: string) => {
+    setThreadViews(v => {
+      const prev = v[threadId]
+      if (!prev) return v
+      return {
         ...v,
-        [thread.id]: {
-          response: words.slice(0, idx).join(' '),
-          streaming: idx < words.length,
-          visible: v[thread.id]?.visible ?? true,
-        },
-      }))
-      if (idx >= words.length) {
-        clearInterval(iv)
-        intervalsRef.current.delete(thread.id)
+        [threadId]: { ...prev, response: prev.response + delta },
       }
-    }, STREAM_INTERVAL_MS)
-    intervalsRef.current.set(thread.id, iv)
+    })
+  }, [])
+
+  const stopStreaming = useCallback((threadId: string, error = false) => {
+    setThreadViews(v => {
+      const prev = v[threadId]
+      if (!prev) return v
+      return { ...v, [threadId]: { ...prev, streaming: false, error } }
+    })
   }, [])
 
   useEffect(() => {
-    const intervals = intervalsRef.current
     invoke<{ session: SessionSnapshot; recovered_count: number }>('get_session')
       .then(result => {
         dispatch({ kind: 'session-replaced', session: result.session })
@@ -81,15 +76,22 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
     const unlisten = listen<SessionEvent>('session-event', e => {
       const ev = e.payload
       dispatch(ev)
-      if (ev.kind === 'thread-upserted') startReveal(ev.thread)
+      if (ev.kind === 'thread-started') {
+        startStreaming(ev.thread.id)
+      } else if (ev.kind === 'thread-delta') {
+        appendDelta(ev.thread_id, ev.delta)
+      } else if (ev.kind === 'thread-error') {
+        stopStreaming(ev.thread_id, true)
+      } else if (ev.kind === 'thread-upserted') {
+        // Streaming complete — finalize the view state.
+        stopStreaming(ev.thread.id)
+      }
     })
 
     return () => {
       unlisten.then(u => u())
-      intervals.forEach(iv => clearInterval(iv))
-      intervals.clear()
     }
-  }, [startReveal])
+  }, [startStreaming, appendDelta, stopStreaming])
 
   const phase = phaseOf(session.status)
   useEffect(() => {
@@ -98,7 +100,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   const threads = useMemo<ActiveThread[]>(
     () =>
-      session.threads.map(t => {
+      session.threads.map((t: ThreadDto) => {
         const view = threadViews[t.id]
         return {
           ...t,
@@ -106,6 +108,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
           prompt: promptText(t),
           streaming: view?.streaming ?? false,
           visible: view?.visible ?? true,
+          error: view?.error ?? false,
         }
       }),
     [session.threads, threadViews],
@@ -113,10 +116,10 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   const lines = useMemo<Line[]>(() => {
     const result: Line[] = []
-    for (const note of session.notes.filter(n => n.anchor === null)) {
+    for (const note of session.notes.filter((n: NoteDto) => n.anchor === null)) {
       result.push({ kind: 'note', id: note.id, note })
     }
-    session.entries.forEach((entry, i) => {
+    session.entries.forEach((entry: EntryDto, i: number) => {
       result.push({
         kind: 'transcript',
         id: entry.utterance_id,
@@ -124,7 +127,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
         entryIndex: i,
         entryId: entry.utterance_id,
       })
-      for (const note of session.notes.filter(n => n.anchor === entry.utterance_id)) {
+      for (const note of session.notes.filter((n: NoteDto) => n.anchor === entry.utterance_id)) {
         result.push({ kind: 'note', id: note.id, note })
       }
     })
@@ -212,14 +215,11 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   }, [])
 
   const dismissThread = useCallback((threadId: string) => {
-    setThreadViews(v => ({
-      ...v,
-      [threadId]: {
-        response: v[threadId]?.response ?? '',
-        streaming: v[threadId]?.streaming ?? false,
-        visible: false,
-      },
-    }))
+    setThreadViews(v => {
+      const prev = v[threadId]
+      if (!prev) return { ...v, [threadId]: { response: '', streaming: false, visible: false, error: false } }
+      return { ...v, [threadId]: { ...prev, visible: false } }
+    })
   }, [])
 
   return {

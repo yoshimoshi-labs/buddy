@@ -40,17 +40,23 @@ export default function LLMThreadCard({ thread, onRerun, onDismiss, rangeLabel }
         <button className="llm-card-btn" onClick={() => onRerun(thread.id)} title="Re-run">↺</button>
         <button className="llm-card-btn" onClick={() => onDismiss(thread.id)} title="Dismiss">✕</button>
       </div>
-      {thread.plugin_id === 'custom' && (
+      {thread.prompt && thread.plugin_id === 'custom' && (
         <p className="llm-card-prompt">"{thread.prompt}"</p>
       )}
       <div className="llm-card-body">
-        {lines.map((line, i) => (
-          <div key={i} className={`llm-card-line${line.bullet ? ' llm-card-line--bullet' : ''}`}>
-            {line.bullet && <span className="llm-card-bullet">•</span>}
-            <span>{line.text}</span>
-          </div>
-        ))}
-        {thread.streaming && <span className="llm-card-cursor">|</span>}
+        {thread.error ? (
+          <div className="llm-card-error">Error generating response.</div>
+        ) : (
+          <>
+            {lines.map((line, i) => (
+              <div key={i} className={`llm-card-line${line.bullet ? ' llm-card-line--bullet' : ''}`}>
+                {line.bullet && <span className="llm-card-bullet">•</span>}
+                <span>{line.text}</span>
+              </div>
+            ))}
+            {thread.streaming && <span className="llm-card-cursor">|</span>}
+          </>
+        )}
       </div>
     </div>
   )

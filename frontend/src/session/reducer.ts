@@ -49,6 +49,12 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return { ...state, notes: upsertById(state.notes, event.note) }
     case 'note-deleted':
       return { ...state, notes: state.notes.filter(n => n.id !== event.id) }
+    case 'thread-started':
+      return { ...state, threads: upsertById(state.threads, event.thread) }
+    case 'thread-delta':
+    case 'thread-error':
+      // View-only: handled in useSession's threadViews state.
+      return state
     case 'thread-upserted':
       return { ...state, threads: upsertById(state.threads, event.thread) }
     case 'status-changed':

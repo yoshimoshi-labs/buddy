@@ -1,15 +1,35 @@
+use std::io::BufRead;
+use std::time::Duration;
+
 use anyhow::Context;
 use serde::Deserialize;
 
-use super::provider::LLMProvider;
+use super::provider::{CompletionRequest, LLMProvider};
+use crate::session::Role;
 
 pub struct GeminiProvider;
 
 const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 
+fn api_key() -> anyhow::Result<String> {
+    std::env::var("GOOGLE_GEMINI_API_KEY")
+        .or_else(|_| {
+            crate::settings::load()
+                .google_gemini_api_key
+                .ok_or(std::env::VarError::NotPresent)
+        })
+        .context("GOOGLE_GEMINI_API_KEY not set and not found in settings")
+}
+
+fn build_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_read(Duration::from_secs(180))
+        .build()
+}
+
 #[derive(Deserialize)]
 struct Part {
-    text: String,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -19,12 +39,12 @@ struct Content {
 
 #[derive(Deserialize)]
 struct Candidate {
-    content: Content,
+    content: Option<Content>,
 }
 
 #[derive(Deserialize)]
-struct GenerateContentResponse {
-    candidates: Vec<Candidate>,
+struct StreamResponse {
+    candidates: Option<Vec<Candidate>>,
 }
 
 impl LLMProvider for GeminiProvider {
@@ -32,27 +52,38 @@ impl LLMProvider for GeminiProvider {
         "gemini"
     }
 
-    fn complete(&self, prompt: &str, model: &str) -> anyhow::Result<String> {
-        let api_key = std::env::var("GOOGLE_GEMINI_API_KEY")
-            .or_else(|_| {
-                let settings = crate::settings::load();
-                settings
-                    .google_gemini_api_key
-                    .ok_or(std::env::VarError::NotPresent)
+    fn stream_complete(
+        &self,
+        req: &CompletionRequest,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> anyhow::Result<String> {
+        let api_key = api_key()?;
+
+        // Gemini uses "user" / "model" roles; map from session roles.
+        let contents: Vec<serde_json::Value> = req
+            .turns
+            .iter()
+            .map(|t| {
+                let role = match t.role {
+                    Role::User => "user",
+                    Role::Assistant => "model",
+                };
+                serde_json::json!({
+                    "role": role,
+                    "parts": [{ "text": t.text }]
+                })
             })
-            .context("GOOGLE_GEMINI_API_KEY not set and not found in settings")?;
+            .collect();
 
-        let url = format!("{API_BASE}/{model}:generateContent?key={api_key}");
+        let body = serde_json::json!({ "contents": contents });
 
-        let body = serde_json::json!({
-            "contents": [{ "parts": [{ "text": prompt }] }]
-        });
+        let url = format!("{API_BASE}/{}:streamGenerateContent?key={api_key}&alt=sse", req.model);
 
-        let http_response = ureq::post(&url)
+        let response = build_agent()
+            .post(&url)
             .set("content-type", "application/json")
             .send_json(body)
             .map_err(|e| {
-                // ureq v2 wraps non-2xx in ureq::Error::Status; extract the body for context
                 if let ureq::Error::Status(code, resp) = e {
                     let body = resp.into_string().unwrap_or_default();
                     anyhow::anyhow!("Gemini API error {code}: {body}")
@@ -61,16 +92,36 @@ impl LLMProvider for GeminiProvider {
                 }
             })?;
 
-        let response: GenerateContentResponse = http_response
-            .into_json()
-            .context("Failed to parse Gemini API response")?;
+        let reader = std::io::BufReader::new(response.into_reader());
+        let mut full = String::new();
 
-        response
-            .candidates
-            .into_iter()
-            .next()
-            .and_then(|c| c.content.parts.into_iter().next())
-            .map(|p| p.text)
-            .ok_or_else(|| anyhow::anyhow!("Gemini returned empty candidates"))
+        for line in reader.lines() {
+            let line = line.context("Gemini stream read error")?;
+            let data = match line.strip_prefix("data: ") {
+                Some(d) => d,
+                None => continue,
+            };
+            if data.is_empty() {
+                continue;
+            }
+            let chunk: StreamResponse = match serde_json::from_str(data) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            if let Some(candidates) = chunk.candidates {
+                for candidate in candidates {
+                    if let Some(content) = candidate.content {
+                        for part in content.parts {
+                            if let Some(text) = part.text {
+                                on_delta(&text);
+                                full.push_str(&text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(full)
     }
 }

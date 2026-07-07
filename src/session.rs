@@ -448,6 +448,16 @@ pub enum SessionEvent {
     EntryEdited { id: String, text: String },
     NoteUpserted { note: NoteDto },
     NoteDeleted { id: String },
+    /// Placeholder emitted when a streaming LLM call begins; the thread has
+    /// only a user turn at this point. The frontend enters streaming state.
+    ThreadStarted { thread: ThreadDto },
+    /// A streaming text chunk from an in-flight LLM call.
+    ThreadDelta { thread_id: String, delta: String },
+    /// The LLM call failed. The placeholder thread stays in the session but
+    /// streaming stops.
+    ThreadError { thread_id: String, error: String },
+    /// Final, complete thread — emitted via `Mutation::AddThread` /
+    /// `Mutation::AppendTurns` after streaming finishes.
     ThreadUpserted { thread: ThreadDto },
     StatusChanged { status: String },
     AudioStatus { status: String },
