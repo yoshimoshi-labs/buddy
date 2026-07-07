@@ -1,0 +1,104 @@
+use anyhow::Context;
+
+const SERVICE: &str = "buddy";
+
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &str) -> anyhow::Result<Option<String>>;
+    fn set(&self, key: &str, value: &str) -> anyhow::Result<()>;
+    fn delete(&self, key: &str) -> anyhow::Result<()>;
+}
+
+/// OS keychain-backed secret store (macOS Keychain, etc.).
+pub struct KeyringStore;
+
+impl SecretStore for KeyringStore {
+    fn get(&self, key: &str) -> anyhow::Result<Option<String>> {
+        let entry = keyring::Entry::new(SERVICE, key)
+            .context("keyring entry creation failed")?;
+        match entry.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(anyhow::anyhow!("keyring read error for {key}: {e}")),
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        let entry = keyring::Entry::new(SERVICE, key)
+            .context("keyring entry creation failed")?;
+        entry.set_password(value).context("keyring write failed")
+    }
+
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        let entry = keyring::Entry::new(SERVICE, key)
+            .context("keyring entry creation failed")?;
+        match entry.delete_password() {
+            Ok(()) => Ok(()),
+            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(anyhow::anyhow!("keyring delete error for {key}: {e}")),
+        }
+    }
+}
+
+/// Resolves a secret: env var → OS keychain → error.
+pub fn resolve_key(env_var: &str, keychain_key: &str) -> anyhow::Result<String> {
+    if let Ok(v) = std::env::var(env_var) {
+        return Ok(v);
+    }
+    KeyringStore
+        .get(keychain_key)?
+        .ok_or_else(|| anyhow::anyhow!("{env_var} not set and not found in keychain"))
+}
+
+/// Whether a key is present in the keychain (ignores env vars).
+pub fn is_set(keychain_key: &str) -> bool {
+    KeyringStore.get(keychain_key).ok().flatten().is_some()
+}
+
+/// In-memory store for use in tests.
+#[cfg(test)]
+pub struct MemoryStore(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+#[cfg(test)]
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self(std::sync::Mutex::new(Default::default()))
+    }
+}
+
+#[cfg(test)]
+impl SecretStore for MemoryStore {
+    fn get(&self, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(key).cloned())
+    }
+
+    fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_store_round_trip() {
+        let store = MemoryStore::new();
+        assert!(store.get("k").unwrap().is_none());
+        store.set("k", "v").unwrap();
+        assert_eq!(store.get("k").unwrap().as_deref(), Some("v"));
+        store.delete("k").unwrap();
+        assert!(store.get("k").unwrap().is_none());
+    }
+
+    #[test]
+    fn memory_store_delete_missing_is_ok() {
+        let store = MemoryStore::new();
+        store.delete("nonexistent").unwrap();
+    }
+}

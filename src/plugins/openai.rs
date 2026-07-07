@@ -12,13 +12,8 @@ pub struct OpenAIProvider;
 const API_URL: &str = "https://api.openai.com/v1/chat/completions";
 
 fn api_key() -> anyhow::Result<String> {
-    std::env::var("OPENAI_API_KEY")
-        .or_else(|_| {
-            crate::settings::load()
-                .openai_api_key
-                .ok_or(std::env::VarError::NotPresent)
-        })
-        .context("OPENAI_API_KEY not set and not found in settings")
+    crate::secrets::resolve_key("OPENAI_API_KEY", "openai_api_key")
+        .context("OPENAI_API_KEY not set and not found in keychain")
 }
 
 fn build_agent() -> ureq::Agent {

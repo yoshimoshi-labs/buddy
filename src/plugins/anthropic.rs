@@ -13,13 +13,8 @@ const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2023-06-01";
 
 fn api_key() -> anyhow::Result<String> {
-    std::env::var("ANTHROPIC_API_KEY")
-        .or_else(|_| {
-            crate::settings::load()
-                .anthropic_api_key
-                .ok_or(std::env::VarError::NotPresent)
-        })
-        .context("ANTHROPIC_API_KEY not set and not found in settings")
+    crate::secrets::resolve_key("ANTHROPIC_API_KEY", "anthropic_api_key")
+        .context("ANTHROPIC_API_KEY not set and not found in keychain")
 }
 
 fn build_agent() -> ureq::Agent {

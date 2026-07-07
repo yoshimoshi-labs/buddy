@@ -56,11 +56,13 @@ pub struct Settings {
     /// Legacy single-custom-model field; folded into `custom_models` by `normalize()`.
     #[serde(default, skip_serializing)]
     pub custom_whisper: Option<CustomWhisperConfig>,
-    #[serde(default)]
+    /// Legacy: API keys stored in plaintext. Deserialized on first read so they can be migrated
+    /// to the OS keychain; never written back to disk.
+    #[serde(default, skip_serializing)]
     pub anthropic_api_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub google_gemini_api_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub openai_api_key: Option<String>,
     #[serde(default = "default_plugin_render")]
     pub plugin_render: String,
@@ -136,7 +138,39 @@ impl Settings {
 pub fn load() -> Settings {
     let mut settings: Settings = confy::load(APP_NAME, CONFIG_NAME).unwrap_or_default();
     settings.normalize();
+    migrate_api_keys_to_keychain(&mut settings);
     settings
+}
+
+/// If any plaintext API keys are present (loaded from an old settings.toml), move them to the
+/// OS keychain and save settings back so the plaintext version is removed from disk.
+fn migrate_api_keys_to_keychain(settings: &mut Settings) {
+    use crate::secrets::{KeyringStore, SecretStore};
+    let store = KeyringStore;
+    let mut migrated = false;
+
+    let keys = [
+        (&mut settings.anthropic_api_key, "anthropic_api_key"),
+        (&mut settings.google_gemini_api_key, "google_gemini_api_key"),
+        (&mut settings.openai_api_key, "openai_api_key"),
+    ];
+    for (field, keychain_key) in keys {
+        if let Some(key) = field.take() {
+            if !key.is_empty() {
+                if let Err(e) = store.set(keychain_key, &key) {
+                    log::warn!("Failed to migrate {keychain_key} to keychain: {e}");
+                }
+            }
+            migrated = true;
+        }
+    }
+
+    if migrated {
+        // Persist without the API keys so they're removed from the on-disk file.
+        if let Err(e) = save(settings) {
+            log::warn!("Failed to save settings after key migration: {e}");
+        }
+    }
 }
 
 pub fn save(settings: &Settings) -> Result<()> {

@@ -588,6 +588,13 @@
   border-color: var(--accent);
 }
 
+.ai-key-set-badge {
+  font-size: 11px;
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
 .ai-segment {
   display: flex;
   border: 1px solid var(--field-border);

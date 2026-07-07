@@ -113,12 +113,14 @@ pub fn start_system_segmenter(
     let handle = thread::Builder::new()
         .name("system-segmenter".into())
         .spawn(move || {
+            let mut vad = voice_activity_detector::VoiceActivityDetector::builder()
+                .sample_rate(16_000i64)
+                .chunk_size(512usize)
+                .build()
+                .expect("Silero VAD init failed");
+
             let mut segmenter = UtteranceSegmenter::new(
-                |frame: &[f32]| {
-                    let rms =
-                        (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
-                    if rms > 0.01 { 0.9 } else { 0.0 }
-                },
+                move |frame: &[f32]| vad.predict(frame.iter().copied()),
                 chunk_tx,
                 AudioSource::System,
             );

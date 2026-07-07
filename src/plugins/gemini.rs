@@ -12,13 +12,8 @@ pub struct GeminiProvider;
 const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 
 fn api_key() -> anyhow::Result<String> {
-    std::env::var("GOOGLE_GEMINI_API_KEY")
-        .or_else(|_| {
-            crate::settings::load()
-                .google_gemini_api_key
-                .ok_or(std::env::VarError::NotPresent)
-        })
-        .context("GOOGLE_GEMINI_API_KEY not set and not found in settings")
+    crate::secrets::resolve_key("GOOGLE_GEMINI_API_KEY", "google_gemini_api_key")
+        .context("GOOGLE_GEMINI_API_KEY not set and not found in keychain")
 }
 
 fn build_agent() -> ureq::Agent {

@@ -34,6 +34,8 @@ pub fn run() {
             get_session,
             get_settings,
             save_settings,
+            get_api_key_status,
+            set_api_key,
             list_running_apps,
             start_recording,
             pause_recording,

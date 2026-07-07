@@ -27,7 +27,7 @@ pub struct UtteranceSegmenter<F> {
     state: SegmenterState,
 }
 
-impl<F: Fn(&[f32]) -> f32> UtteranceSegmenter<F> {
+impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
     pub fn new(vad_score: F, chunk_tx: Sender<UtteranceChunk>, source: AudioSource) -> Self {
         Self {
             vad_score,
@@ -40,7 +40,7 @@ impl<F: Fn(&[f32]) -> f32> UtteranceSegmenter<F> {
     /// Process one 512-sample frame.
     pub fn process_frame(&mut self, frame: &[f32]) {
         debug_assert_eq!(frame.len(), FRAME_SIZE);
-        let score = (self.vad_score)(frame);
+        let score = (&mut self.vad_score)(frame);
         let is_speech = score >= SPEECH_THRESHOLD;
 
         match &mut self.state {
@@ -143,7 +143,7 @@ mod tests {
 
     fn make_segmenter(
         tx: Sender<UtteranceChunk>,
-    ) -> UtteranceSegmenter<impl Fn(&[f32]) -> f32> {
+    ) -> UtteranceSegmenter<impl FnMut(&[f32]) -> f32> {
         UtteranceSegmenter::new(
             |frame: &[f32]| {
                 // Score based on mean amplitude: speech if > 0.4

@@ -29,6 +29,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": []
+    "icon": [],
+    "macOS": {
+      "entitlements": "./entitlements.macos.plist",
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": null,
+      "providerShortName": null,
+      "frameworks": []
+    }
   }
 }

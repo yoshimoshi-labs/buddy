@@ -28,6 +28,7 @@ ndarray = "0.16"
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 directories = "6"
 confy = "2"
+keyring = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 anyhow = "1"

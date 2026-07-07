@@ -3,6 +3,7 @@
 use serde::Serialize;
 use tauri::State;
 
+use buddy::secrets::{self as secrets_mod, KeyringStore, SecretStore};
 use buddy::services::App;
 use buddy::settings::{self, RunningApp, Settings};
 
@@ -13,7 +14,60 @@ pub fn get_settings(state: State<'_, App>) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(state: State<'_, App>, new_settings: Settings) -> Result<(), String> {
-    state.settings.set(new_settings)
+    // API key fields are skip_serializing on Settings — they're accepted here for backwards
+    // compatibility so the frontend can still send them, but we intercept and route to keychain.
+    let mut s = new_settings;
+    let store = KeyringStore;
+    let pairs = [
+        (&mut s.anthropic_api_key, "anthropic_api_key"),
+        (&mut s.google_gemini_api_key, "google_gemini_api_key"),
+        (&mut s.openai_api_key, "openai_api_key"),
+    ];
+    for (field, keychain_key) in pairs {
+        if let Some(key) = field.take() {
+            let result = if key.is_empty() {
+                store.delete(keychain_key)
+            } else {
+                store.set(keychain_key, &key)
+            };
+            if let Err(e) = result {
+                log::warn!("Failed to update keychain for {keychain_key}: {e}");
+            }
+        }
+    }
+    state.settings.set(s)
+}
+
+#[derive(Serialize)]
+pub struct ApiKeyStatus {
+    pub anthropic: bool,
+    pub gemini: bool,
+    pub openai: bool,
+}
+
+#[tauri::command]
+pub fn get_api_key_status() -> ApiKeyStatus {
+    ApiKeyStatus {
+        anthropic: secrets_mod::is_set("anthropic_api_key"),
+        gemini: secrets_mod::is_set("google_gemini_api_key"),
+        openai: secrets_mod::is_set("openai_api_key"),
+    }
+}
+
+#[tauri::command]
+pub fn set_api_key(provider: String, key: Option<String>) -> Result<(), String> {
+    let keychain_key = match provider.as_str() {
+        "anthropic" => "anthropic_api_key",
+        "gemini" => "google_gemini_api_key",
+        "openai" => "openai_api_key",
+        _ => return Err(format!("Unknown provider: {provider}")),
+    };
+    let store = KeyringStore;
+    let result = match key.as_deref() {
+        Some(k) if !k.is_empty() => store.set(keychain_key, k),
+        _ => store.delete(keychain_key),
+    };
+    result.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
