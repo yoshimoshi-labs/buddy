@@ -6,9 +6,9 @@ use buddy::{
     audio::{pipeline::AudioPipeline, supervisor::SystemAudioStatus},
     engine::{whisper::StubEngine, TranscriptionEngine},
     models::{self, ModelId, ModelSpec, ModelStatus},
-    plugins::{load_plugins, PluginConfig, Sidecar},
+    plugins::{load_plugins, PluginConfig},
+    session::Session,
     settings::Settings,
-    transcript::TranscriptEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,9 +42,9 @@ pub struct AppState {
     pub is_recording: bool,
     pub is_paused: bool,
     pub system_status: SystemAudioStatus,
-    pub entries: Vec<TranscriptEntry>,
+    /// The single source of truth for transcript entries, notes, and threads.
+    pub session: Session,
     pub plugins: Vec<PluginConfig>,
-    pub sidecar: Option<Sidecar>,
     pub shutting_down: Arc<AtomicBool>,
 }
 
@@ -120,9 +120,8 @@ impl AppState {
             is_recording: false,
             is_paused: false,
             system_status: SystemAudioStatus::Disabled,
-            entries: Vec::new(),
+            session: Session::new(),
             plugins,
-            sidecar: None,
             shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }

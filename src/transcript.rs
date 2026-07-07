@@ -23,7 +23,7 @@ pub enum EntryState {
     Confirmed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptEntry {
     pub utterance_id: Uuid,
     pub speaker: Speaker,

@@ -13,6 +13,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(Mutex::new(AppState::new())))
         .invoke_handler(tauri::generate_handler![
+            get_session,
             get_settings,
             save_settings,
             list_running_apps,
@@ -27,16 +28,18 @@ pub fn run() {
             save_custom_whisper,
             remove_custom_whisper,
             export_transcript,
-            export_transcript_with_notes,
             reset_transcript,
             edit_entry,
+            add_note,
+            update_note,
+            delete_note,
+            move_note,
             open_system_settings,
             check_permissions,
             get_plugins,
             get_all_plugins,
             invoke_plugin,
             rerun_plugin,
-            get_sidecar_threads,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash
@@ -44,25 +47,26 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { .. } => {
                 let state = window.state::<Arc<Mutex<AppState>>>();
-                let (pipeline, entries, auto_export, sidecar_threads) = {
+                let (pipeline, export_text) = {
                     let mut s = state.lock().unwrap();
                     s.shutting_down.store(true, Ordering::SeqCst);
                     let auto_export = s.settings.auto_export && s.is_recording;
-                    let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
                     s.is_recording = false;
                     s.is_paused = false;
-                    let sidecar = s.sidecar.take();
-                    drop(sidecar);
-                    (s.pipeline.take(), s.entries.clone(), auto_export, threads)
+                    let export_text = if auto_export {
+                        Some(buddy::session::render(&s.session, buddy::session::Format::Txt))
+                    } else {
+                        None
+                    };
+                    (s.pipeline.take(), export_text)
                 };
                 if let Some(p) = pipeline {
                     p.stop();
                 }
-                if auto_export && !entries.is_empty() {
-                    let text: String = entries.iter().map(buddy::transcript::format_line).collect();
-                    if let Ok(path) = buddy::transcript::write_to_default_location(&text) {
-                        if let Err(e) = buddy::plugins::Sidecar::write_threads_to(&sidecar_threads, &path) {
-                            log::error!("sidecar write on close failed: {e}");
+                if let Some(text) = export_text {
+                    if !text.is_empty() {
+                        if let Err(e) = buddy::transcript::write_to_default_location(&text) {
+                            log::error!("auto-export on close failed: {e}");
                         }
                     }
                 }

@@ -1,5 +1,5 @@
 import './LLMThreadCard.css'
-import type { ActiveThread } from '../plugins/types'
+import type { ActiveThread } from '../session/types'
 
 interface BulletLine {
   bullet: boolean

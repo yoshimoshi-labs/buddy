@@ -7,43 +7,33 @@ use tauri::{AppHandle, Emitter, State};
 use buddy::{
     engine::whisper::StubEngine,
     models::{self, DownloadEvent, ModelId, ModelSource, ModelSpec},
-    plugins::{LineSelection, LLMThread, PluginConfig, ProviderFactory, Sidecar},
+    plugins::{PluginConfig, ProviderFactory},
+    session::{
+        self, apply, Anchor, Format, LLMThread, Mutation, Selection, SessionEvent,
+        SessionSnapshotDto, Turn,
+    },
     settings::{self, CustomWhisperConfig, RunningApp, Settings},
-    transcript::{self, upsert_entry, EntryState, TranscriptEntry},
+    transcript::TranscriptEntry,
 };
 
 use crate::state::{spawn_engine_load, AppState, ModelUiState};
 
-// ─── payload types ───────────────────────────────────────────────────────────
+// ─── session event plumbing ───────────────────────────────────────────────────
 
-#[derive(Serialize, Clone)]
-pub struct TranscriptEntryPayload {
-    pub utterance_id: String,
-    pub speaker: String,
-    pub text: String,
-    pub state: String,
-    pub timestamp_ms: u64,
-}
-
-impl From<&TranscriptEntry> for TranscriptEntryPayload {
-    fn from(e: &TranscriptEntry) -> Self {
-        use std::time::UNIX_EPOCH;
-        Self {
-            utterance_id: e.utterance_id.to_string(),
-            speaker: e.speaker.to_string(),
-            text: e.text.clone(),
-            state: match e.state {
-                EntryState::Provisional => "provisional".to_string(),
-                EntryState::Confirmed => "confirmed".to_string(),
-            },
-            timestamp_ms: e
-                .timestamp
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
-        }
+/// Apply a mutation to the owned session and broadcast the resulting
+/// `session-event`. The single write path: pipeline output, user edits, and
+/// note/thread commands all funnel through here.
+pub fn apply_and_emit(state: &Arc<Mutex<AppState>>, app: &AppHandle, mutation: Mutation) {
+    let event = {
+        let mut s = state.lock().unwrap();
+        apply(&mut s.session, mutation)
+    };
+    if let Some(event) = event {
+        app.emit("session-event", &event).ok();
     }
 }
+
+// ─── payload types ───────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone)]
 pub struct ModelProgressPayload {
@@ -74,7 +64,14 @@ pub struct ModelStateEntry {
     pub state: ModelUiState,
 }
 
-// ─── commands ────────────────────────────────────────────────────────────────
+// ─── session ───────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_session(state: State<'_, Arc<Mutex<AppState>>>) -> SessionSnapshotDto {
+    SessionSnapshotDto::from(&state.lock().unwrap().session)
+}
+
+// ─── settings ────────────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Settings {
@@ -95,6 +92,8 @@ pub fn save_settings(
 pub fn list_running_apps() -> Vec<RunningApp> {
     settings::list_running_apps()
 }
+
+// ─── recording ───────────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn start_recording(
@@ -126,9 +125,10 @@ pub fn start_recording(
     {
         let mut s = state.lock().unwrap();
         s.pipeline = Some(pipeline);
-        s.sidecar = Some(Sidecar::new_in_memory());
         s.is_recording = true;
+        s.is_paused = false;
     }
+    apply_and_emit(&state, &app_handle, Mutation::SetStatus(session::SessionStatus::Recording));
 
     // Transcript listener — runs until pipeline stops and transcript_rx closes
     let state_t = Arc::clone(&*state);
@@ -137,9 +137,7 @@ pub fn start_recording(
         .name("transcript-listener".into())
         .spawn(move || {
             for entry in transcript_rx {
-                let payload = TranscriptEntryPayload::from(&entry);
-                app_t.emit("transcript-entry", &payload).ok();
-                upsert_entry(&mut state_t.lock().unwrap().entries, entry);
+                apply_and_emit(&state_t, &app_t, Mutation::UpsertEntry(entry));
             }
         })
         .map_err(|e| e.to_string())?;
@@ -158,8 +156,13 @@ pub fn start_recording(
                     SystemAudioStatus::MicOnly => "mic_only",
                     SystemAudioStatus::Disabled => "disabled",
                 };
-                app_s.emit("system-audio-status", status_str).ok();
                 state_s.lock().unwrap().system_status = status;
+                app_s
+                    .emit(
+                        "session-event",
+                        &SessionEvent::AudioStatus { status: status_str.to_string() },
+                    )
+                    .ok();
             }
         })
         .map_err(|e| e.to_string())?;
@@ -168,35 +171,48 @@ pub fn start_recording(
 }
 
 #[tauri::command]
-pub fn pause_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
-    let s = state.lock().unwrap();
-    if !s.is_recording || s.is_paused {
-        return Ok(());
+pub fn pause_recording(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<(), String> {
+    {
+        let s = state.lock().unwrap();
+        if !s.is_recording || s.is_paused {
+            return Ok(());
+        }
+        if let Some(p) = &s.pipeline {
+            p.pause();
+        }
     }
-    if let Some(p) = &s.pipeline {
-        p.pause();
-    }
-    drop(s);
     state.lock().unwrap().is_paused = true;
+    apply_and_emit(&state, &app_handle, Mutation::SetStatus(session::SessionStatus::Paused));
     Ok(())
 }
 
 #[tauri::command]
-pub fn resume_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
-    let s = state.lock().unwrap();
-    if !s.is_recording || !s.is_paused {
-        return Ok(());
+pub fn resume_recording(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<(), String> {
+    {
+        let s = state.lock().unwrap();
+        if !s.is_recording || !s.is_paused {
+            return Ok(());
+        }
+        if let Some(p) = &s.pipeline {
+            p.resume();
+        }
     }
-    if let Some(p) = &s.pipeline {
-        p.resume();
-    }
-    drop(s);
     state.lock().unwrap().is_paused = false;
+    apply_and_emit(&state, &app_handle, Mutation::SetStatus(session::SessionStatus::Recording));
     Ok(())
 }
 
 #[tauri::command]
-pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
+pub fn stop_recording(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<Option<String>, String> {
     let pipeline = {
         let mut s = state.lock().unwrap();
         if !s.is_recording {
@@ -212,22 +228,17 @@ pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<S
         p.stop();
     }
 
+    apply_and_emit(&state, &app_handle, Mutation::SetStatus(session::SessionStatus::Idle));
+
     let mut s = state.lock().unwrap();
     s.system_status = buddy::audio::supervisor::SystemAudioStatus::Disabled;
 
     // Auto-export if the setting is enabled
     if s.settings.auto_export {
-        let text: String = s.entries.iter().map(transcript::format_line).collect();
+        let text = session::render(&s.session, Format::Txt);
         if !text.is_empty() {
-            match transcript::write_to_default_location(&text) {
-                Ok(path) => {
-                    if let Some(ref sidecar) = s.sidecar {
-                        if let Err(e) = Sidecar::write_threads_to(sidecar.threads(), &path) {
-                            log::error!("sidecar write on auto-export failed: {e}");
-                        }
-                    }
-                    return Ok(Some(path.to_string_lossy().to_string()));
-                }
+            match buddy::transcript::write_to_default_location(&text) {
+                Ok(path) => return Ok(Some(path.to_string_lossy().to_string())),
                 Err(e) => {
                     log::error!("auto-export failed: {e}");
                     return Err(format!("Auto-export failed: {e}"));
@@ -238,6 +249,8 @@ pub fn stop_recording(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<S
 
     Ok(None)
 }
+
+// ─── models ──────────────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_model_states(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<ModelStateEntry> {
@@ -520,15 +533,15 @@ pub fn swap_engine(
     Ok(())
 }
 
+// ─── export & transcript ─────────────────────────────────────────────────────
+
 #[tauri::command]
 pub async fn export_transcript(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Option<String>, String> {
-    let (text, sidecar_threads) = {
+    let text = {
         let s = state.lock().unwrap();
-        let text: String = s.entries.iter().map(transcript::format_line).collect();
-        let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
-        (text, threads)
+        session::render(&s.session, Format::Txt)
     };
 
     if text.is_empty() {
@@ -545,82 +558,19 @@ pub async fn export_transcript(
         None => Ok(None),
         Some(fh) => {
             std::fs::write(fh.path(), text.as_bytes()).map_err(|e| e.to_string())?;
-            if let Err(e) = Sidecar::write_threads_to(&sidecar_threads, fh.path()) {
-                log::error!("sidecar write on manual export failed: {e}");
-            }
-            Ok(Some(fh.path().to_string_lossy().to_string()))
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NoteArg {
-    pub insert_after_index: i64,
-    pub text: String,
-}
-
-#[tauri::command]
-pub async fn export_transcript_with_notes(
-    state: State<'_, Arc<Mutex<AppState>>>,
-    notes: Vec<NoteArg>,
-) -> Result<Option<String>, String> {
-    let (entries, sidecar_threads) = {
-        let s = state.lock().unwrap();
-        let threads = s.sidecar.as_ref().map(|sc| sc.threads().to_vec()).unwrap_or_default();
-        (s.entries.clone(), threads)
-    };
-
-    let mut lines: Vec<String> = Vec::new();
-
-    for note in notes.iter().filter(|n| n.insert_after_index < 0) {
-        if !note.text.is_empty() {
-            lines.push(format!("[note] {}\n", note.text));
-        }
-    }
-
-    for (idx, entry) in entries.iter().enumerate() {
-        lines.push(transcript::format_line(entry));
-        for note in notes.iter().filter(|n| n.insert_after_index == idx as i64) {
-            if !note.text.is_empty() {
-                lines.push(format!("[note] {}\n", note.text));
-            }
-        }
-    }
-
-    let text: String = lines.concat();
-
-    if text.is_empty() {
-        return Ok(None);
-    }
-
-    let handle = rfd::AsyncFileDialog::new()
-        .add_filter("Text", &["txt"])
-        .set_file_name("transcript.txt")
-        .save_file()
-        .await;
-
-    match handle {
-        None => Ok(None),
-        Some(fh) => {
-            std::fs::write(fh.path(), text.as_bytes()).map_err(|e| e.to_string())?;
-            if let Err(e) = Sidecar::write_threads_to(&sidecar_threads, fh.path()) {
-                log::error!("sidecar write on manual export failed: {e}");
-            }
             Ok(Some(fh.path().to_string_lossy().to_string()))
         }
     }
 }
 
 #[tauri::command]
-pub fn reset_transcript(state: State<'_, Arc<Mutex<AppState>>>) {
-    let mut s = state.lock().unwrap();
-    s.entries.clear();
-    s.sidecar = None;
+pub fn reset_transcript(app_handle: AppHandle, state: State<'_, Arc<Mutex<AppState>>>) {
+    apply_and_emit(&state, &app_handle, Mutation::Reset);
 }
 
 #[tauri::command]
 pub fn edit_entry(
+    app_handle: AppHandle,
     state: State<'_, Arc<Mutex<AppState>>>,
     utterance_id: String,
     text: String,
@@ -628,14 +578,69 @@ pub fn edit_entry(
     let id = utterance_id
         .parse::<uuid::Uuid>()
         .map_err(|e| e.to_string())?;
-    let mut s = state.lock().unwrap();
-    if let Some(entry) = s.entries.iter_mut().find(|e| e.utterance_id == id) {
-        entry.text = text;
-        Ok(())
-    } else {
-        Err(format!("Entry not found: {utterance_id}"))
-    }
+    apply_and_emit(&state, &app_handle, Mutation::EditEntry { id, text });
+    Ok(())
 }
+
+// ─── notes ───────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn add_note(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    anchor: Option<String>,
+    text: Option<String>,
+) -> String {
+    let id = uuid::Uuid::new_v4();
+    let note = session::Note {
+        id,
+        text: text.unwrap_or_default(),
+        anchor: Anchor::from_wire(anchor.as_deref()),
+    };
+    apply_and_emit(&state, &app_handle, Mutation::AddNote(note));
+    id.to_string()
+}
+
+#[tauri::command]
+pub fn update_note(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    let id = id.parse::<uuid::Uuid>().map_err(|e| e.to_string())?;
+    apply_and_emit(&state, &app_handle, Mutation::UpdateNote { id, text });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_note(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    id: String,
+) -> Result<(), String> {
+    let id = id.parse::<uuid::Uuid>().map_err(|e| e.to_string())?;
+    apply_and_emit(&state, &app_handle, Mutation::DeleteNote { id });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn move_note(
+    app_handle: AppHandle,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    id: String,
+    anchor: Option<String>,
+) -> Result<(), String> {
+    let id = id.parse::<uuid::Uuid>().map_err(|e| e.to_string())?;
+    apply_and_emit(
+        &state,
+        &app_handle,
+        Mutation::MoveNote { id, anchor: Anchor::from_wire(anchor.as_deref()) },
+    );
+    Ok(())
+}
+
+// ─── permissions & system ────────────────────────────────────────────────────
 
 #[derive(Serialize)]
 pub struct PermissionStatus {
@@ -702,13 +707,40 @@ pub fn get_all_plugins(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<PluginConf
     fresh
 }
 
+/// Resolved selection snapshot sent from the frontend at invocation time.
+#[derive(Deserialize)]
+pub struct SelectionArg {
+    #[serde(default)]
+    pub entry_ids: Vec<String>,
+    pub text: String,
+}
+
+fn parse_entry_ids(ids: &[String]) -> Vec<uuid::Uuid> {
+    ids.iter().filter_map(|s| s.parse::<uuid::Uuid>().ok()).collect()
+}
+
+/// Run one non-streaming completion on a blocking worker.
+async fn run_completion(prompt: String, model: String, provider: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        ProviderFactory::get(&provider)
+            .map_err(|e| e.to_string())?
+            .complete(&prompt, &model)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+}
+
 #[tauri::command]
 pub async fn invoke_plugin(
+    app_handle: AppHandle,
     state: State<'_, Arc<Mutex<AppState>>>,
     plugin_id: String,
-    selection: LineSelection,
+    selection: SelectionArg,
+    anchor: Option<String>,
     custom_prompt: Option<String>,
-) -> Result<LLMThread, String> {
+) -> Result<(), String> {
     let state_arc = Arc::clone(&*state);
     drop(state);
 
@@ -719,7 +751,8 @@ pub async fn invoke_plugin(
         }
 
         if plugin_id == "custom" {
-            let custom = custom_prompt.ok_or("custom_prompt is required for plugin_id=\"custom\"")?;
+            let custom =
+                custom_prompt.ok_or("custom_prompt is required for plugin_id=\"custom\"")?;
             let default_id = s.settings.default_plugin_id.as_deref();
             let plugin = default_id
                 .and_then(|id| s.plugins.iter().find(|p| p.id == id))
@@ -735,130 +768,85 @@ pub async fn invoke_plugin(
                 .find(|p| p.id == plugin_id)
                 .ok_or_else(|| format!("Plugin not found: {plugin_id}"))?
                 .clone();
-
-            let selection_text = buddy::plugins::resolve_selection_text(&s.entries, &selection);
-            let prompt = buddy::plugins::expand_template(&plugin.template, &selection_text);
+            let prompt = buddy::plugins::expand_template(&plugin.template, &selection.text);
             (prompt, plugin.model.clone(), plugin.provider.clone(), plugin.name.clone())
         }
     };
 
-    let prompt_clone = prompt.clone();
-    let model_clone = model.clone();
-    let provider_clone = provider_name.clone();
-
-    let response = tokio::task::spawn_blocking(move || {
-        ProviderFactory::get(&provider_clone)
-            .map_err(|e| e.to_string())?
-            .complete(&prompt_clone, &model_clone)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|r| r)
-    .map_err(|e| {
-        log::error!("invoke_plugin LLM call failed: {e}");
-        e
-    })?;
+    let response = run_completion(prompt.clone(), model.clone(), provider_name.clone())
+        .await
+        .map_err(|e| {
+            log::error!("invoke_plugin LLM call failed: {e}");
+            e
+        })?;
 
     let thread = LLMThread {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: uuid::Uuid::new_v4(),
         plugin_id,
         plugin_name,
-        anchor: selection.end,
-        selection,
-        prompt,
-        response,
+        anchor: Anchor::from_wire(anchor.as_deref()),
+        selection: Selection {
+            entry_ids: parse_entry_ids(&selection.entry_ids),
+            text: selection.text,
+        },
+        turns: vec![Turn::user(prompt), Turn::assistant(response)],
         provider: provider_name,
         model,
-        timestamp_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64,
     };
 
-    {
-        let mut s = state_arc.lock().unwrap();
-        if let Some(ref mut sidecar) = s.sidecar {
-            if let Err(e) = sidecar.append(thread.clone()) {
-                log::error!("Failed to append thread to sidecar: {e}");
-            }
-        }
-    }
-
-    Ok(thread)
+    apply_and_emit(&state_arc, &app_handle, Mutation::AddThread(thread));
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn rerun_plugin(
+    app_handle: AppHandle,
     state: State<'_, Arc<Mutex<AppState>>>,
     thread_id: String,
-) -> Result<LLMThread, String> {
+) -> Result<(), String> {
     let state_arc = Arc::clone(&*state);
     drop(state);
 
-    let (prompt, model, provider_name, mut thread) = {
+    let tid = thread_id.parse::<uuid::Uuid>().map_err(|e| e.to_string())?;
+
+    let (prompt, model, provider_name) = {
         let s = state_arc.lock().unwrap();
         if s.shutting_down.load(Ordering::SeqCst) {
             return Err("App is shutting down".to_string());
         }
         let thread = s
-            .sidecar
-            .as_ref()
-            .and_then(|sc| sc.threads().iter().find(|t| t.id == thread_id).cloned())
+            .session
+            .threads
+            .iter()
+            .find(|t| t.id == tid)
             .ok_or_else(|| format!("Thread not found: {thread_id}"))?;
 
-        let plugin = s.plugins.iter().find(|p| p.id == thread.plugin_id).cloned();
-        let provider_name = plugin
-            .map(|p| p.provider)
-            .unwrap_or_else(|| "anthropic".to_string());
+        // Provider follows the plugin config if it still exists, else the
+        // thread's recorded provider.
+        let provider_name = s
+            .plugins
+            .iter()
+            .find(|p| p.id == thread.plugin_id)
+            .map(|p| p.provider.clone())
+            .unwrap_or_else(|| thread.provider.clone());
 
-        (thread.prompt.clone(), thread.model.clone(), provider_name, thread)
+        (thread.prompt().to_string(), thread.model.clone(), provider_name)
     };
 
-    let prompt_clone = prompt.clone();
-    let model_clone = model.clone();
-    let provider_clone = provider_name.clone();
+    let response = run_completion(prompt.clone(), model.clone(), provider_name.clone())
+        .await
+        .map_err(|e| {
+            log::error!("rerun_plugin LLM call failed: {e}");
+            e
+        })?;
 
-    let response = tokio::task::spawn_blocking(move || {
-        ProviderFactory::get(&provider_clone)
-            .map_err(|e| e.to_string())?
-            .complete(&prompt_clone, &model_clone)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|r| r)
-    .map_err(|e| {
-        log::error!("rerun_plugin LLM call failed: {e}");
-        e
-    })?;
-
-    thread.response = response;
-    thread.provider = provider_name;
-    thread.timestamp_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-
-    {
-        let mut s = state_arc.lock().unwrap();
-        if let Some(ref mut sidecar) = s.sidecar {
-            if let Err(e) = sidecar.replace(thread.clone()) {
-                log::error!("Failed to replace thread in sidecar: {e}");
-            }
-        }
-    }
-
-    Ok(thread)
-}
-
-#[tauri::command]
-pub fn get_sidecar_threads(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<LLMThread> {
-    state
-        .lock()
-        .unwrap()
-        .sidecar
-        .as_ref()
-        .map(|sc| sc.threads().to_vec())
-        .unwrap_or_default()
+    apply_and_emit(
+        &state_arc,
+        &app_handle,
+        Mutation::AppendTurns {
+            thread_id: tid,
+            turns: vec![Turn::user(prompt), Turn::assistant(response)],
+        },
+    );
+    Ok(())
 }

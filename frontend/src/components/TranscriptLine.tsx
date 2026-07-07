@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import './TranscriptLine.css'
-import type { TranscriptEntry } from '../hooks/useTranscript'
-import type { ActiveThread, PluginConfig } from '../plugins/types'
+import type { EntryDto as TranscriptEntry, ActiveThread } from '../session/types'
+import type { PluginConfig } from '../plugins/types'
 import LineRow from './LineRow'
 import LLMThreadCard from './LLMThreadCard'
 

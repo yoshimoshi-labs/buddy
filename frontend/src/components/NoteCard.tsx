@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
 import './NoteCard.css'
-import type { NoteEntry } from '../hooks/useTranscript'
+import type { NoteDto } from '../session/types'
 import type { PluginConfig } from '../plugins/types'
 import LineRow from './LineRow'
 
 interface Props {
-  note: NoteEntry
+  note: NoteDto
   variant: 'toolbar' | 'minimal'
   lineIndex: number
   isDragging: boolean
@@ -17,8 +17,7 @@ interface Props {
   onLineClick: (lineIndex: number, extend: boolean) => void
   onUpdate: (id: string, text: string) => void
   onDelete: (id: string) => void
-  onDragStart: (e: React.DragEvent, id: string) => void
-  onDragEnd: () => void
+  onDragStart: (e: React.PointerEvent, id: string) => void
   onRunPlugin: (pluginId: string) => void
   onRunCustom: (prompt: string) => void
   onCopy?: () => void
@@ -38,7 +37,6 @@ export default function NoteCard({
   onUpdate,
   onDelete,
   onDragStart,
-  onDragEnd,
   onRunPlugin,
   onRunCustom,
   onCopy,
@@ -85,6 +83,14 @@ export default function NoteCard({
   }
 
   const draggable = !!note.text && !editing
+  const dragHandle = (
+    <span
+      className="nc-drag-handle"
+      title="Drag to move"
+      style={{ cursor: draggable ? 'grab' : 'default', touchAction: 'none' }}
+      onPointerDown={draggable ? (e) => { e.preventDefault(); e.stopPropagation(); onDragStart(e, note.id) } : undefined}
+    >⠿</span>
+  )
 
   const deleteBtn = (
     <button
@@ -124,13 +130,8 @@ export default function NoteCard({
         onRunCustom={onRunCustom}
         onCopy={onCopy}
       >
-        <div
-          className={`nc-toolbar${isDragging ? ' nc-dragging' : ''}`}
-          draggable={draggable}
-          onDragStart={draggable ? e => onDragStart(e, note.id) : undefined}
-          onDragEnd={onDragEnd}
-        >
-          <span className="nc-drag-handle" title="Drag to move">⠿</span>
+        <div className={`nc-toolbar${isDragging ? ' nc-dragging' : ''}`}>
+          {dragHandle}
           <span className="nc-pill">note</span>
           {textEl}
           {deleteBtn}
@@ -167,13 +168,8 @@ export default function NoteCard({
       onRunPlugin={onRunPlugin}
       onRunCustom={onRunCustom}
     >
-      <div
-        className={`nc-minimal${isDragging ? ' nc-dragging' : ''}`}
-        draggable={draggable}
-        onDragStart={draggable ? e => onDragStart(e, note.id) : undefined}
-        onDragEnd={onDragEnd}
-      >
-        <span className="nc-drag-handle" title="Drag to move">⠿</span>
+      <div className={`nc-minimal${isDragging ? ' nc-dragging' : ''}`}>
+        {dragHandle}
         <div className="nc-minimal-body">
           <div className="nc-label">note</div>
           {textMinimalEl}

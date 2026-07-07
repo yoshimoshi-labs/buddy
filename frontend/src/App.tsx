@@ -6,7 +6,7 @@ import Toast from './components/Toast'
 import Transcript from './screens/Transcript'
 import Settings from './screens/Settings'
 import Onboarding from './screens/Onboarding'
-import type { RecordingPhase } from './hooks/useTranscript'
+import type { RecordingPhase } from './session/types'
 import './App.css'
 
 type Screen = 'transcript' | 'settings' | 'onboarding'

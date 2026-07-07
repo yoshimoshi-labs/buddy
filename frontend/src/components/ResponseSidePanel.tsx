@@ -1,5 +1,5 @@
 import './ResponseSidePanel.css'
-import type { ActiveThread } from '../plugins/types'
+import type { ActiveThread } from '../session/types'
 import LLMThreadCard from './LLMThreadCard'
 
 interface Props {
@@ -10,9 +10,9 @@ interface Props {
 }
 
 function rangeLabel(thread: ActiveThread): string {
-  const { start, end } = thread.selection
-  if (start === end) return `Line ${start + 1}`
-  return `Lines ${start + 1}–${end + 1}`
+  const n = thread.selection.entry_ids.length
+  if (n <= 1) return '1 line'
+  return `${n} lines`
 }
 
 export default function ResponseSidePanel({ threads, onRerun, onDismiss, onClose }: Props) {

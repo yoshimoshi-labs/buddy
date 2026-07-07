@@ -89,9 +89,9 @@
   color: #ff9f0a;
 }
 
-/* Drop target state */
+/* Drop target state — enlarge the hit area while a note is being dragged */
 .note-zone--drag {
-  height: 20px;
+  height: 30px;
 }
 
 .note-zone--active::before {
