@@ -27,14 +27,16 @@ interface PermissionStatus {
 }
 
 interface Props {
+  mode: 'setup' | 'status'
   onComplete: () => void
   onToast: (msg: string) => void
 }
 
-export default function Onboarding({ onComplete, onToast }: Props) {
+export default function Onboarding({ mode, onComplete, onToast }: Props) {
   const [step, setStep] = useState(0)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
   const [perms, setPerms] = useState<PermissionStatus>({ microphone: false, screen_recording: false })
+  const [dontShowAgain, setDontShowAgain] = useState(false)
 
   const hasReadyModel = modelStates.some(m => m.state.status === 'ready')
 
@@ -43,12 +45,13 @@ export default function Onboarding({ onComplete, onToast }: Props) {
   }, [])
 
   useEffect(() => {
-    if (step !== 1 && step !== 2) return
-    const check = () => invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
-    check()
-    const id = setInterval(check, 2000)
-    return () => clearInterval(id)
-  }, [step])
+    if (mode === 'status' || step === 1 || step === 2) {
+      const check = () => invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+      check()
+      const id = setInterval(check, 2000)
+      return () => clearInterval(id)
+    }
+  }, [step, mode])
 
   useEffect(() => {
     const up = listen<{ model_id: string; files_done: number; total: number; current_file: string }>(
@@ -90,10 +93,13 @@ export default function Onboarding({ onComplete, onToast }: Props) {
     try { await invoke('open_system_settings', { section }) } catch {}
   }
 
-  async function handleComplete() {
+  async function handleComplete(hideModal?: boolean) {
     try {
-      const current = await invoke<Record<string, unknown>>('get_settings')
-      await invoke('save_settings', { newSettings: { ...current, onboarding_complete: true } })
+      if (mode === 'setup') {
+        const current = await invoke<Record<string, unknown>>('get_settings')
+        await invoke('save_settings', { newSettings: { ...current, onboarding_complete: true } })
+      }
+      if (hideModal) localStorage.setItem('hide_onboarding_modal', 'true')
     } catch (e) {
       onToast(String(e))
     }
@@ -103,8 +109,26 @@ export default function Onboarding({ onComplete, onToast }: Props) {
   const next = () => setStep(s => Math.min(s + 1, TOTAL_STEPS - 1))
   const back = () => setStep(s => Math.max(s - 1, 0))
 
+  if (mode === 'status') {
+    return (
+      <div className="onboarding-overlay">
+        <div className="onboarding-card">
+          <div className="onboarding-body">
+            <StatusSummary
+              perms={perms}
+              modelStates={modelStates}
+              dontShowAgain={dontShowAgain}
+              onDontShowAgainChange={setDontShowAgain}
+              onClose={() => handleComplete(dontShowAgain)}
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div className="onboarding-screen">
+    <div className="onboarding-overlay">
       <div className="onboarding-card">
         <div className="onboarding-dots">
           {Array.from({ length: TOTAL_STEPS }, (_, i) => (
@@ -139,7 +163,7 @@ export default function Onboarding({ onComplete, onToast }: Props) {
               hasReadyModel={hasReadyModel}
             />
           )}
-          {step === 4 && <StepDone onComplete={handleComplete} onBack={back} />}
+          {step === 4 && <StepDone onComplete={() => handleComplete(false)} onBack={back} />}
         </div>
       </div>
     </div>
@@ -292,6 +316,54 @@ function StepModel({
         <button className="ob-btn-primary" onClick={onNext}>
           {hasReadyModel ? 'Continue' : 'Skip for now'}
         </button>
+      </div>
+    </div>
+  )
+}
+
+function StatusSummary({
+  perms, modelStates, dontShowAgain, onDontShowAgainChange, onClose,
+}: {
+  perms: PermissionStatus
+  modelStates: ModelStateEntry[]
+  dontShowAgain: boolean
+  onDontShowAgainChange: (v: boolean) => void
+  onClose: () => void
+}) {
+  const readyModel = modelStates.find(m => m.state.status === 'ready')
+  return (
+    <div className="ob-step ob-step--status">
+      <h2 className="ob-title">Setup Status</h2>
+      <div className="ob-status-list">
+        <div className="ob-status-row">
+          <span className="ob-status-label">Microphone</span>
+          <span className={`ob-status-badge${perms.microphone ? ' ob-status-badge--ok' : ' ob-status-badge--warn'}`}>
+            {perms.microphone ? '✓ Granted' : 'Not granted'}
+          </span>
+        </div>
+        <div className="ob-status-row">
+          <span className="ob-status-label">Screen Recording</span>
+          <span className={`ob-status-badge${perms.screen_recording ? ' ob-status-badge--ok' : ' ob-status-badge--warn'}`}>
+            {perms.screen_recording ? '✓ Granted' : 'Not granted'}
+          </span>
+        </div>
+        <div className="ob-status-row">
+          <span className="ob-status-label">Model</span>
+          <span className={`ob-status-badge${readyModel ? ' ob-status-badge--ok' : ' ob-status-badge--warn'}`}>
+            {readyModel ? `✓ ${readyModel.display}` : 'None downloaded'}
+          </span>
+        </div>
+      </div>
+      <label className="ob-dont-show">
+        <input
+          type="checkbox"
+          checked={dontShowAgain}
+          onChange={e => onDontShowAgainChange(e.target.checked)}
+        />
+        Don't show again
+      </label>
+      <div className="ob-actions ob-actions--center">
+        <button className="ob-btn-primary" onClick={onClose}>Close</button>
       </div>
     </div>
   )

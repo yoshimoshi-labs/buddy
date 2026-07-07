@@ -11,6 +11,7 @@ import type { RecordingPhase } from '../session/types'
 interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
+  onWordCountChange?: (n: number) => void
   variant?: 'toolbar' | 'minimal'
   allowEditing?: boolean
 }
@@ -22,7 +23,7 @@ interface Selection {
   text: string
 }
 
-export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar', allowEditing = false }: Props) {
+export default function Transcript({ onToast, onPhaseChange, onWordCountChange, variant = 'toolbar', allowEditing = false }: Props) {
   const {
     entries,
     lines,
@@ -251,7 +252,6 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
   const isPaused = phase === 'paused'
   const showLines = hasLines || hasNotes || isLive || isPaused
   const showEmpty = !showLines && phase === 'idle'
-  const showFooter = hasLines || hasNotes || isLive || isPaused
   const showControls = hasLines || hasNotes || isLive || isPaused
   const showStop = isLive || isPaused
   const showResetExport = !isLive && !isPaused && (hasLines || hasNotes)
@@ -261,14 +261,9 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
     .filter(e => e.state === 'confirmed')
     .reduce((n, e) => n + e.text.split(' ').filter(Boolean).length, 0)
 
-  const statusText = isLive
-    ? (hasProvisional ? 'Transcribing…' : 'Listening…')
-    : isPaused
-    ? 'Paused'
-    : 'Ready'
+  useEffect(() => { onWordCountChange?.(wordCount) }, [wordCount, onWordCountChange])
 
-  const statusDotColor = isLive ? '#30d158' : 'var(--subtext)'
-  const ctrlBottom = showFooter ? '42px' : '20px'
+  const ctrlBottom = '20px'
 
   useEffect(() => {
     if (autoscroll && scrollRef.current) {
@@ -451,23 +446,6 @@ export default function Transcript({ onToast, onPhaseChange, variant = 'toolbar'
           />
         )}
       </div>
-
-      {showFooter && (
-        <div className="transcript-footer">
-          <span className="transcript-status-dot" style={{ background: statusDotColor }} />
-          <span>{statusText}</span>
-          <div style={{ flex: 1 }} />
-          {pluginRender === 'panel' && threads.some(t => t.visible) && (
-            <button
-              className="transcript-responses-pill"
-              onClick={() => setPanelOpen(p => !p)}
-            >
-              Responses ({threads.filter(t => t.visible).length})
-            </button>
-          )}
-          <span>{wordCount} words</span>
-        </div>
-      )}
 
       {showControls && (
         <div className="ctrl-bar" style={{ bottom: ctrlBottom }}>

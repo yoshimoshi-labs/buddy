@@ -152,29 +152,6 @@
   color: var(--subtext);
 }
 
-/* ── Status footer ── */
-.transcript-footer {
-  flex: 0 0 30px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 16px;
-  background: var(--toolbar);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--subtext);
-}
-
-.transcript-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  transition: background 0.3s;
-}
-
 /* ── Responses pill (panel mode) ── */
 .transcript-responses-pill {
   font: inherit;
