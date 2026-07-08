@@ -26,13 +26,10 @@ interface Props {
   onDeleteItem?: (id: string) => void
 }
 
-const SPEAKER_COLORS: Record<string, string> = {
-  Mic: '#0a84ff',
-  System: '#30d158',
-}
-
-function speakerColor(speaker: string): string {
-  return SPEAKER_COLORS[speaker] ?? '#86868b'
+function speakerStyle(speaker: string): { color: string; background: string } {
+  if (speaker === 'You') return { color: 'var(--speaker-you)', background: 'var(--speaker-you-bg)' }
+  if (speaker === 'Them') return { color: 'var(--speaker-them)', background: 'var(--speaker-them-bg)' }
+  return { color: 'var(--subtext)', background: 'rgba(134,134,139,0.13)' }
 }
 
 export default function TranscriptLine({
@@ -55,7 +52,7 @@ export default function TranscriptLine({
   onEditItem,
   onDeleteItem,
 }: Props) {
-  const color = speakerColor(item.speaker)
+  const { color, background: pillBg } = speakerStyle(item.speaker)
   const displayLabel = speakerLabel ?? item.speaker
   const isProvisional = item.state === 'provisional'
   const textStyle = {
@@ -126,7 +123,7 @@ export default function TranscriptLine({
       className="tl-toolbar"
       onDoubleClick={handleDoubleClick}
     >
-      <span className="tl-pill" style={{ background: color + '22', color }}>
+      <span className="tl-pill" style={{ background: pillBg, color }}>
         {displayLabel}
       </span>
       {editing ? (

@@ -11,10 +11,14 @@
   --hover: rgba(0,0,0,0.045);
   --danger: #ff3b30;
   --danger-hover: rgba(255,59,48,0.08);
-  --accent: #0a84ff;
+  --accent: #8E5AE6;
   --warning: #ff9f0a;
   --success: #34c759;
   --recording: #f59e0b;
+  --speaker-you: #8E5AE6;
+  --speaker-you-bg: rgba(142,90,230,0.13);
+  --speaker-them: #12958F;
+  --speaker-them-bg: rgba(18,149,143,0.13);
 }
 
 [data-theme="dark"] {
@@ -30,8 +34,12 @@
   --hover: rgba(255,255,255,0.055);
   --danger: #ff453a;
   --danger-hover: rgba(255,69,58,0.12);
-  --accent: #0a84ff;
+  --accent: #9E6BF0;
   --warning: #ff9f0a;
   --success: #30d158;
   --recording: #f59e0b;
+  --speaker-you: #B695F2;
+  --speaker-you-bg: rgba(182,149,242,0.13);
+  --speaker-them: #43C9C2;
+  --speaker-them-bg: rgba(67,201,194,0.13);
 }

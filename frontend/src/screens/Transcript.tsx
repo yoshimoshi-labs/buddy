@@ -412,7 +412,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
                       item={item}
                       variant={variant}
                       lineIndex={lineIndex}
-                      speakerLabel={item.speaker === 'Mic' ? micLabel : item.speaker === 'System' ? systemLabel : item.speaker}
+                      speakerLabel={item.speaker === 'You' ? micLabel : item.speaker === 'Them' ? systemLabel : item.speaker}
                       isSelected={isSelected}
                       showActionBar={showActionBar}
                       allowEditing={allowEditing}
