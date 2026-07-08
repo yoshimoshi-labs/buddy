@@ -15,6 +15,8 @@ export interface SettingsData {
   transcript_variant: 'toolbar' | 'minimal'
   disabled_plugins: string[]
   use_keychain: boolean
+  mic_label: string
+  system_label: string
 }
 
 export interface ModelUiState {

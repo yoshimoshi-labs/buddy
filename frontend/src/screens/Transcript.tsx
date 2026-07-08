@@ -26,6 +26,8 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
   const { settings } = useSettings()
   const variant = settings?.transcript_variant ?? 'toolbar'
   const allowEditing = settings?.allow_editing ?? false
+  const micLabel = settings?.mic_label ?? 'MIC'
+  const systemLabel = settings?.system_label ?? 'SYSTEM'
   const {
     items,
     entries,
@@ -410,6 +412,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
                       item={item}
                       variant={variant}
                       lineIndex={lineIndex}
+                      speakerLabel={item.speaker === 'Mic' ? micLabel : item.speaker === 'System' ? systemLabel : item.speaker}
                       isSelected={isSelected}
                       showActionBar={showActionBar}
                       allowEditing={allowEditing}

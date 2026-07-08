@@ -86,10 +86,22 @@ pub struct Settings {
     pub allow_preview: bool,
     #[serde(default)]
     pub use_keychain: bool,
+    #[serde(default = "default_mic_label")]
+    pub mic_label: String,
+    #[serde(default = "default_system_label")]
+    pub system_label: String,
 }
 
 fn default_plugin_render() -> String {
     "inline".to_string()
+}
+
+fn default_mic_label() -> String {
+    "MIC".to_string()
+}
+
+fn default_system_label() -> String {
+    "SYSTEM".to_string()
 }
 
 fn default_transcript_variant() -> String {
@@ -119,6 +131,8 @@ impl Default for Settings {
             disabled_plugins: Vec::new(),
             allow_preview: false,
             use_keychain: false,
+            mic_label: default_mic_label(),
+            system_label: default_system_label(),
         }
     }
 }

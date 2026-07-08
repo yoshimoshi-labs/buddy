@@ -5,6 +5,8 @@ export default function DisplaySection() {
   const transcriptVariant = settings?.transcript_variant ?? 'toolbar'
   const allowEditing = settings?.allow_editing ?? false
   const pluginRender = settings?.plugin_render ?? 'inline'
+  const micLabel = settings?.mic_label ?? 'MIC'
+  const systemLabel = settings?.system_label ?? 'SYSTEM'
 
   return (
     <>
@@ -54,6 +56,33 @@ export default function DisplaySection() {
           >
             Side panel
           </button>
+        </div>
+      </div>
+      <div className="settings-card storage-row" style={{ marginTop: 1 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span className="storage-label">Speaker labels</span>
+          <span className="ai-row-sub">Names shown on transcript lines</span>
+        </div>
+        <div className="settings-flex-gap" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="ai-row-sub" style={{ minWidth: 48, textAlign: 'right' }}>Mic</span>
+            <input
+              style={{ font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 7, border: '1px solid var(--field-border)', background: 'var(--field)', color: 'var(--text)', width: 90, outline: 'none' }}
+              value={micLabel}
+              maxLength={20}
+              onChange={e => { void update({ mic_label: e.target.value }) }}
+            />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="ai-row-sub" style={{ minWidth: 48, textAlign: 'right' }}>System</span>
+            <input
+              style={{ font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 7, border: '1px solid var(--field-border)', background: 'var(--field)', color: 'var(--text)', width: 90, outline: 'none' }}
+              value={systemLabel}
+              maxLength={20}
+              onChange={e => { void update({ system_label: e.target.value }) }}
+            />
+          </div>
         </div>
       </div>
     </>

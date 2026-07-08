@@ -9,6 +9,7 @@ interface Props {
   item: TranscriptItem
   variant: 'toolbar' | 'minimal'
   lineIndex: number
+  speakerLabel?: string
   isSelected?: boolean
   showActionBar?: boolean
   allowEditing?: boolean
@@ -38,6 +39,7 @@ export default function TranscriptLine({
   item,
   variant,
   lineIndex,
+  speakerLabel,
   isSelected = false,
   showActionBar = false,
   allowEditing = false,
@@ -54,6 +56,7 @@ export default function TranscriptLine({
   onDeleteItem,
 }: Props) {
   const color = speakerColor(item.speaker)
+  const displayLabel = speakerLabel ?? item.speaker
   const isProvisional = item.state === 'provisional'
   const textStyle = {
     opacity: isProvisional ? 0.55 : 1,
@@ -124,7 +127,7 @@ export default function TranscriptLine({
       onDoubleClick={handleDoubleClick}
     >
       <span className="tl-pill" style={{ background: color + '22', color }}>
-        {item.speaker}
+        {displayLabel}
       </span>
       {editing ? (
         <textarea
@@ -144,7 +147,7 @@ export default function TranscriptLine({
     </div>
   ) : (
     <div className="tl-minimal" onDoubleClick={handleDoubleClick}>
-      <div className="tl-speaker-label" style={{ color }}>{item.speaker}</div>
+      <div className="tl-speaker-label" style={{ color }}>{displayLabel}</div>
       {editing ? (
         <textarea
           ref={textareaRef}
