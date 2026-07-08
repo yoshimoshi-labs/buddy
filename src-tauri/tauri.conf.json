@@ -28,7 +28,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["dmg"],
     "icon": [],
     "macOS": {
       "entitlements": "./entitlements.macos.plist",
