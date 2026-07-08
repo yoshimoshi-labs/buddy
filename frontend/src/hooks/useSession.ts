@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import * as backend from '../lib/backend'
 import { emptySession, phaseOf, sessionReducer } from '../session/reducer'
 import {
   lastAssistantText,
   promptText,
   type ActiveThread,
   type RecordingPhase,
-  type SelectionDto,
-  type SessionEvent,
-  type SessionSnapshot,
   type ThreadDto,
   type TranscriptItem,
 } from '../session/types'
@@ -61,15 +57,14 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   }, [])
 
   useEffect(() => {
-    invoke<{ session: SessionSnapshot; recovered_count: number }>('get_session')
+    backend.getSession()
       .then(result => {
         dispatch({ kind: 'session-replaced', session: result.session })
         setRecoveredCount(result.recovered_count)
       })
       .catch(e => console.error('get_session failed:', e))
 
-    const unlisten = listen<SessionEvent>('session-event', e => {
-      const ev = e.payload
+    const unlisten = backend.onSessionEvent(ev => {
       dispatch(ev)
       if (ev.kind === 'thread-started') {
         startStreaming(ev.thread.id)
@@ -125,44 +120,44 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   const startRecording = useCallback(async () => {
     setAutoscroll(true)
-    await invoke('start_recording')
+    await backend.startRecording()
   }, [])
 
   const stopRecording = useCallback(
-    () => invoke<string | null>('stop_recording'),
+    () => backend.stopRecording(),
     [],
   )
 
   const togglePause = useCallback(() => {
-    const cmd = phase === 'recording' ? 'pause_recording' : 'resume_recording'
-    invoke(cmd).catch(e => console.error(`${cmd} failed:`, e))
+    const fn = phase === 'recording' ? backend.pauseRecording : backend.resumeRecording
+    fn().catch(e => console.error('togglePause failed:', e))
   }, [phase])
 
   const resetTranscript = useCallback(async () => {
     setAutoscroll(true)
-    await invoke('reset_transcript')
+    await backend.resetTranscript()
   }, [])
 
   const exportTranscript = useCallback(
-    () => invoke<string | null>('export_transcript'),
+    () => backend.exportTranscript(),
     [],
   )
 
   const addNote = useCallback(
-    (after: string | null): Promise<string> => invoke<string>('add_note_item', { after, text: '' }),
+    (after: string | null): Promise<string> => backend.addNoteItem(after),
     [],
   )
 
   const updateItem = useCallback((id: string, text: string) => {
-    invoke('update_item', { id, text }).catch(e => console.error('update_item failed:', e))
+    backend.updateItem(id, text).catch(e => console.error('update_item failed:', e))
   }, [])
 
   const deleteItem = useCallback((id: string) => {
-    invoke('delete_item', { id }).catch(e => console.error('delete_item failed:', e))
+    backend.deleteItem(id).catch(e => console.error('delete_item failed:', e))
   }, [])
 
   const moveItem = useCallback((id: string, after: string | null) => {
-    invoke('move_item', { id, after }).catch(e => console.error('move_item failed:', e))
+    backend.moveItem(id, after).catch(e => console.error('move_item failed:', e))
   }, [])
 
   const invokePlugin = useCallback(
@@ -172,11 +167,10 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
       customPrompt?: string,
       onError?: (msg: string) => void,
     ) => {
-      const sel: SelectionDto = { item_ids: selection.item_ids, text: selection.text }
       try {
-        await invoke('invoke_plugin', {
+        await backend.invokePlugin({
           pluginId,
-          selection: sel,
+          selection: { item_ids: selection.item_ids, text: selection.text },
           anchor: selection.anchor,
           customPrompt: customPrompt ?? null,
         })
@@ -190,7 +184,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
 
   const rerunThread = useCallback(async (threadId: string, onError?: (msg: string) => void) => {
     try {
-      await invoke('rerun_plugin', { threadId })
+      await backend.rerunPlugin(threadId)
     } catch (e) {
       console.error('rerun_plugin failed:', e)
       onError?.(String(e))
@@ -198,7 +192,7 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   }, [])
 
   const dismissThread = useCallback((threadId: string) => {
-    invoke('delete_thread', { threadId }).catch(e => console.error('delete_thread failed:', e))
+    backend.deleteThread(threadId).catch(e => console.error('delete_thread failed:', e))
     setThreadViews(v => {
       const prev = v[threadId]
       if (!prev) return v

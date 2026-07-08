@@ -3,6 +3,26 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "no-restricted-imports": ["error", {
+      "paths": [
+        {
+          "name": "@tauri-apps/api/core",
+          "message": "Import from src/lib/backend.ts instead of @tauri-apps/api/core directly."
+        },
+        {
+          "name": "@tauri-apps/api/event",
+          "message": "Import from src/lib/backend.ts instead of @tauri-apps/api/event directly."
+        }
+      ]
+    }]
+  },
+  "overrides": [
+    {
+      "files": ["src/lib/backend.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    }
+  ]
 }

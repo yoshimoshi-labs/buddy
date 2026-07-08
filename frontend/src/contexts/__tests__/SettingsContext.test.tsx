@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act, waitFor } from '@testing-library/react'
 import { SettingsProvider, useSettings, type SettingsData } from '../SettingsContext'
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect } from 'react'
 
 const BASE_SETTINGS: SettingsData = {
   selected_apps: ['com.example.app'],
@@ -19,27 +19,20 @@ const BASE_SETTINGS: SettingsData = {
   use_keychain: false,
 }
 
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(),
+vi.mock('../../lib/backend', () => ({
+  getSettings: vi.fn(),
+  saveSettings: vi.fn(),
 }))
 
-import { invoke } from '@tauri-apps/api/core'
-const mockInvoke = vi.mocked(invoke)
+import * as backend from '../../lib/backend'
+const mockGetSettings = vi.mocked(backend.getSettings)
+const mockSaveSettings = vi.mocked(backend.saveSettings)
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockInvoke.mockImplementation(async (cmd) => {
-    if (cmd === 'get_settings') return { ...BASE_SETTINGS }
-    if (cmd === 'save_settings') return undefined
-  })
+  mockGetSettings.mockResolvedValue({ ...BASE_SETTINGS })
+  mockSaveSettings.mockResolvedValue(undefined)
 })
-
-function useSettingsCapture() {
-  const ref = useRef<ReturnType<typeof useSettings> | null>(null)
-  const ctx = useSettings()
-  useEffect(() => { ref.current = ctx })
-  return ref
-}
 
 function Harness({ captureRef }: { captureRef: React.MutableRefObject<ReturnType<typeof useSettings> | null> }) {
   const ctx = useSettings()
@@ -61,10 +54,7 @@ describe('SettingsContext.update', () => {
   it('optimistic-then-confirm: flips field before save resolves', async () => {
     let resolveSave!: () => void
     const savePromise = new Promise<void>(res => { resolveSave = res })
-    mockInvoke.mockImplementation(async (cmd) => {
-      if (cmd === 'get_settings') return { ...BASE_SETTINGS }
-      if (cmd === 'save_settings') { await savePromise; return undefined }
-    })
+    mockSaveSettings.mockReturnValue(savePromise)
 
     const ref = renderContext()
     await waitFor(() => expect(ref.current?.settings).not.toBeNull())
@@ -73,30 +63,23 @@ describe('SettingsContext.update', () => {
     expect(ref.current!.settings?.auto_export).toBe(true)
 
     resolveSave()
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('save_settings', expect.anything())
-    )
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled())
   })
 
-  it('merge, don\'t clobber: sibling fields are preserved in saved object', async () => {
+  it("merge, don't clobber: sibling fields are preserved in saved object", async () => {
     const ref = renderContext()
     await waitFor(() => expect(ref.current?.settings).not.toBeNull())
 
     await act(async () => { await ref.current!.update({ auto_export: true }) })
 
-    const saveCall = mockInvoke.mock.calls.find(c => c[0] === 'save_settings')
-    const saved = (saveCall![1] as { newSettings: SettingsData }).newSettings
+    const saved = mockSaveSettings.mock.calls[0][0] as SettingsData
     expect(saved.auto_export).toBe(true)
     expect(saved.selected_apps).toEqual(BASE_SETTINGS.selected_apps)
     expect(saved.confirmed_model).toBe(BASE_SETTINGS.confirmed_model)
   })
 
   it('no lost update: two rapid updates both land in the optimistic state', async () => {
-    // saves never resolve so refresh() is not triggered — we verify purely optimistic state
-    mockInvoke.mockImplementation(async (cmd) => {
-      if (cmd === 'get_settings') return { ...BASE_SETTINGS }
-      if (cmd === 'save_settings') return new Promise(() => {})
-    })
+    mockSaveSettings.mockReturnValue(new Promise(() => {}))
 
     const ref = renderContext()
     await waitFor(() => expect(ref.current?.settings).not.toBeNull())
@@ -110,24 +93,19 @@ describe('SettingsContext.update', () => {
     expect(ref.current!.settings?.allow_editing).toBe(true)
   })
 
-  it('failure re-syncs: refresh is called when save_settings rejects', async () => {
-    mockInvoke.mockImplementation(async (cmd) => {
-      if (cmd === 'get_settings') return { ...BASE_SETTINGS }
-      if (cmd === 'save_settings') throw new Error('disk full')
-    })
+  it('failure re-syncs: refresh is called when saveSettings rejects', async () => {
+    mockSaveSettings.mockRejectedValue(new Error('disk full'))
 
     const ref = renderContext()
     await waitFor(() => expect(ref.current?.settings).not.toBeNull())
 
-    const getCallsBefore = mockInvoke.mock.calls.filter(c => c[0] === 'get_settings').length
+    const getCallsBefore = mockGetSettings.mock.calls.length
 
     await act(async () => {
       await ref.current!.update({ auto_export: true }).catch(() => {})
-      // allow microtasks to flush
       await new Promise(r => setTimeout(r, 0))
     })
 
-    const getCallsAfter = mockInvoke.mock.calls.filter(c => c[0] === 'get_settings').length
-    expect(getCallsAfter).toBeGreaterThan(getCallsBefore)
+    expect(mockGetSettings.mock.calls.length).toBeGreaterThan(getCallsBefore)
   })
 })

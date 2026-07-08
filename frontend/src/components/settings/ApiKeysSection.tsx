@@ -1,11 +1,8 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import * as backend from '../../lib/backend'
 
-export interface ApiKeyStatus {
-  anthropic: boolean
-  gemini: boolean
-  openai: boolean
-}
+export type { ApiKeyStatus } from '../../lib/backend'
+import type { ApiKeyStatus } from '../../lib/backend'
 
 interface KeyRowProps {
   label: string
@@ -24,7 +21,7 @@ function KeyRow({ label, sub, placeholder, provider, isSet, onToast, onStatusCha
   async function handleSave() {
     setSaving(true)
     try {
-      await invoke('set_api_key', { provider, key: value.trim() || null })
+      await backend.setApiKey(provider, value.trim() || null)
       onStatusChange(provider, value.trim().length > 0)
       setValue('')
       onToast(value.trim() ? 'API key saved.' : 'API key cleared.')
@@ -76,7 +73,7 @@ function OllamaRow({ currentEndpoint, onToast, onEndpointChange }: OllamaRowProp
     setSaving(true)
     try {
       const trimmed = value.trim() || null
-      await invoke('set_ollama_endpoint', { endpoint: trimmed })
+      await backend.setOllamaEndpoint(trimmed)
       onEndpointChange(trimmed)
       setValue('')
       onToast(trimmed ? 'Ollama endpoint saved.' : 'Ollama endpoint reset to default.')

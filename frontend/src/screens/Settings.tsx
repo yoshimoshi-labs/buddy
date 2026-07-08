@@ -1,29 +1,17 @@
 import { useState, useEffect } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import * as backend from '../lib/backend'
+import type { ModelStateEntry, PermissionStatus, ApiKeyStatus, RunningApp } from '../lib/backend'
 import { useSettings } from '../hooks/useSettings'
 import './Settings.css'
 
 import ModelsSection from '../components/settings/ModelsSection'
-import type { ModelStateEntry } from '../components/settings/ModelsSection'
 import AudioSourcesSection from '../components/settings/AudioSourcesSection'
 import PermissionsSection from '../components/settings/PermissionsSection'
 import ApiKeysSection from '../components/settings/ApiKeysSection'
-import type { ApiKeyStatus } from '../components/settings/ApiKeysSection'
 import PluginsSection from '../components/settings/PluginsSection'
-import type { PluginConfig } from '../components/settings/PluginsSection'
+import type { PluginConfig } from '../plugins/types'
 import DisplaySection from '../components/settings/DisplaySection'
 import StorageSection from '../components/settings/StorageSection'
-
-interface PermissionStatus {
-  microphone: boolean
-  screen_recording: boolean
-}
-
-interface RunningApp {
-  bundle_id: string
-  name: string
-}
 
 interface Props {
   onToast: (msg: string) => void
@@ -50,36 +38,33 @@ export default function Settings({ onToast }: Props) {
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
-    invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
-    invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
-    invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
-    invoke<ApiKeyStatus>('get_api_key_status').then(setApiKeyStatus).catch(() => {})
-    invoke<string | null>('get_ollama_endpoint').then(setOllamaEndpoint).catch(() => {})
-    invoke<PluginConfig[]>('get_all_plugins').then(setPluginsList).catch(() => {})
+    backend.getModelStates().then(setModelStates)
+    backend.listRunningApps().then(setRunningApps)
+    backend.checkPermissions().then(setPerms).catch(() => {})
+    backend.getApiKeyStatus().then(setApiKeyStatus).catch(() => {})
+    backend.getOllamaEndpoint().then(setOllamaEndpoint).catch(() => {})
+    backend.getAllPlugins().then(setPluginsList).catch(() => {})
   }, [])
 
   useEffect(() => {
-    const unlistenProgress = listen<{ model_id: string; files_done: number; total: number; current_file: string }>(
-      'model-progress',
-      ({ payload: { model_id, files_done, total, current_file } }) => {
-        setModelStates(prev =>
-          prev.map(m =>
-            m.id === model_id
-              ? { ...m, state: { status: 'downloading', files_done, total, current: current_file } }
-              : m
-          )
-        )
-      }
-    )
-    const unlistenReady = listen<{ model_id: string }>('model-ready', ({ payload }) => {
-      setModelStates(prev =>
-        prev.map(m => m.id === payload.model_id ? { ...m, state: { status: 'ready' } } : m)
-      )
-    })
-    const unlistenError = listen<{ model_id: string; message: string }>('model-error', ({ payload }) => {
+    const unlistenProgress = backend.onModelProgress(({ model_id, files_done, total, current_file }) => {
       setModelStates(prev =>
         prev.map(m =>
-          m.id === payload.model_id ? { ...m, state: { status: 'error', message: payload.message } } : m
+          m.id === model_id
+            ? { ...m, state: { status: 'downloading', files_done, total, current: current_file } }
+            : m
+        )
+      )
+    })
+    const unlistenReady = backend.onModelReady(({ model_id }) => {
+      setModelStates(prev =>
+        prev.map(m => m.id === model_id ? { ...m, state: { status: 'ready' } } : m)
+      )
+    })
+    const unlistenError = backend.onModelError(({ model_id, message }) => {
+      setModelStates(prev =>
+        prev.map(m =>
+          m.id === model_id ? { ...m, state: { status: 'error', message } } : m
         )
       )
     })
@@ -94,7 +79,7 @@ export default function Settings({ onToast }: Props) {
     setExpanded(e => {
       const next = { ...e, [key]: !e[key] }
       if (key === 'permissions' && next.permissions) {
-        invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+        backend.checkPermissions().then(setPerms).catch(() => {})
       }
       return next
     })
@@ -114,7 +99,7 @@ export default function Settings({ onToast }: Props) {
       prev.map(m => m.id === modelId ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m)
     )
     try {
-      await invoke('download_model', { modelId })
+      await backend.downloadModel(modelId)
     } catch (e) {
       setModelStates(prev =>
         prev.map(m => m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m)
@@ -125,7 +110,7 @@ export default function Settings({ onToast }: Props) {
 
   async function handleDelete(modelId: string) {
     try {
-      await invoke('delete_model', { modelId })
+      await backend.deleteModel(modelId)
       setModelStates(prev =>
         prev.map(m => m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m)
       )
@@ -138,7 +123,7 @@ export default function Settings({ onToast }: Props) {
   async function handleSwap(modelId: string) {
     if (!settings) return
     try {
-      await invoke('swap_engine', { modelId })
+      await backend.swapEngine(modelId)
       await refresh()
     } catch (e) {
       onToast(String(e))
@@ -148,7 +133,7 @@ export default function Settings({ onToast }: Props) {
   async function handleSwapPreview(modelId: string) {
     if (!settings) return
     try {
-      await invoke('swap_preview_engine', { modelId })
+      await backend.swapPreviewEngine(modelId)
       await refresh()
     } catch (e) {
       onToast(String(e))
@@ -161,15 +146,9 @@ export default function Settings({ onToast }: Props) {
       return
     }
     try {
-      await invoke('save_custom_whisper', {
-        repo,
-        file,
-        label,
-        params: params || null,
-        sizeHint: sizeHint || null,
-      })
+      await backend.saveCustomWhisper({ repo, file, label, params: params || null, sizeHint: sizeHint || null })
       await refresh()
-      setModelStates(await invoke<ModelStateEntry[]>('get_model_states'))
+      setModelStates(await backend.getModelStates())
     } catch (e) {
       onToast(String(e))
       throw e
@@ -178,9 +157,9 @@ export default function Settings({ onToast }: Props) {
 
   async function handleRemoveCustom(modelId: string) {
     try {
-      await invoke('remove_custom_whisper', { modelId })
+      await backend.removeCustomWhisper(modelId)
       await refresh()
-      setModelStates(await invoke<ModelStateEntry[]>('get_model_states'))
+      setModelStates(await backend.getModelStates())
       onToast('Custom model removed.')
     } catch (e) {
       onToast(String(e))
@@ -202,7 +181,7 @@ export default function Settings({ onToast }: Props) {
   async function handleRefresh() {
     setRefreshing(true)
     try {
-      setRunningApps(await invoke<RunningApp[]>('list_running_apps'))
+      setRunningApps(await backend.listRunningApps())
     } catch (e) {
       onToast(String(e))
     } finally {
@@ -233,7 +212,7 @@ export default function Settings({ onToast }: Props) {
 
   async function handleOpenSystemSettings(section: string) {
     try {
-      await invoke('open_system_settings', { section })
+      await backend.openSystemSettings(section)
     } catch {
       // best-effort
     }
@@ -243,7 +222,7 @@ export default function Settings({ onToast }: Props) {
     if (!settings) return
     const enable = !settings.use_keychain
     try {
-      await invoke('toggle_keychain_storage', { enable })
+      await backend.toggleKeychainStorage(enable)
       await refresh()
     } catch (e) {
       onToast(String(e))

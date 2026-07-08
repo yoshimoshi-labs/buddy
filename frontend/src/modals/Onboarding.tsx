@@ -1,31 +1,10 @@
 import { useState, useEffect } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import * as backend from '../lib/backend'
+import type { ModelStateEntry, PermissionStatus } from '../lib/backend'
 import { useSettings } from '../hooks/useSettings'
 import './Onboarding.css'
 
-interface ModelUiState {
-  status: 'ready' | 'needs_download' | 'downloading' | 'error'
-  files_done?: number
-  total?: number
-  message?: string
-}
-
-interface ModelStateEntry {
-  id: string
-  display: string
-  params: string | null
-  size_hint: string
-  source: 'builtin' | 'custom'
-  state: ModelUiState
-}
-
 const TOTAL_STEPS = 5
-
-interface PermissionStatus {
-  microphone: boolean
-  screen_recording: boolean
-}
 
 interface Props {
   mode: 'setup' | 'status'
@@ -43,12 +22,12 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
   const hasReadyModel = modelStates.some(m => m.state.status === 'ready')
 
   useEffect(() => {
-    invoke<ModelStateEntry[]>('get_model_states').then(setModelStates).catch(() => {})
+    backend.getModelStates().then(setModelStates).catch(() => {})
   }, [])
 
   useEffect(() => {
     if (mode === 'status' || step === 1 || step === 2) {
-      const check = () => invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+      const check = () => backend.checkPermissions().then(setPerms).catch(() => {})
       check()
       const id = setInterval(check, 2000)
       return () => clearInterval(id)
@@ -56,22 +35,19 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
   }, [step, mode])
 
   useEffect(() => {
-    const up = listen<{ model_id: string; files_done: number; total: number; current_file: string }>(
-      'model-progress', e => {
-        const { model_id, files_done, total } = e.payload
-        setModelStates(prev => prev.map(m =>
-          m.id === model_id ? { ...m, state: { status: 'downloading', files_done, total } } : m
-        ))
-      }
-    )
-    const ur = listen<{ model_id: string }>('model-ready', e => {
+    const up = backend.onModelProgress(({ model_id, files_done, total }) => {
       setModelStates(prev => prev.map(m =>
-        m.id === e.payload.model_id ? { ...m, state: { status: 'ready' } } : m
+        m.id === model_id ? { ...m, state: { status: 'downloading', files_done, total } } : m
       ))
     })
-    const ue = listen<{ model_id: string; message: string }>('model-error', e => {
+    const ur = backend.onModelReady(({ model_id }) => {
       setModelStates(prev => prev.map(m =>
-        m.id === e.payload.model_id ? { ...m, state: { status: 'error', message: e.payload.message } } : m
+        m.id === model_id ? { ...m, state: { status: 'ready' } } : m
+      ))
+    })
+    const ue = backend.onModelError(({ model_id, message }) => {
+      setModelStates(prev => prev.map(m =>
+        m.id === model_id ? { ...m, state: { status: 'error', message } } : m
       ))
     })
     return () => { up.then(u => u()); ur.then(u => u()); ue.then(u => u()) }
@@ -82,7 +58,7 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
       m.id === modelId ? { ...m, state: { status: 'downloading', files_done: 0, total: 0 } } : m
     ))
     try {
-      await invoke('download_model', { modelId })
+      await backend.downloadModel(modelId)
     } catch (e) {
       setModelStates(prev => prev.map(m =>
         m.id === modelId ? { ...m, state: { status: 'needs_download' } } : m
@@ -92,7 +68,7 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
   }
 
   async function handleOpenSettings(section: string) {
-    try { await invoke('open_system_settings', { section }) } catch {}
+    try { await backend.openSystemSettings(section) } catch {}
   }
 
   async function handleComplete(hideModal?: boolean) {

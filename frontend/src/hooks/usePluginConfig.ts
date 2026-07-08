@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import * as backend from '../lib/backend'
 import type { PluginConfig } from '../plugins/types'
 import { useSettings } from './useSettings'
 
@@ -14,7 +14,7 @@ export function usePluginConfig() {
 
   useEffect(() => {
     const fetchPlugins = () => {
-      invoke<PluginConfig[]>('get_plugins').then(setPlugins).catch(() => {})
+      backend.getPlugins().then(setPlugins).catch(() => {})
     }
     fetchPlugins()
 

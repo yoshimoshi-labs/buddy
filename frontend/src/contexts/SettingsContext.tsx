@@ -1,21 +1,8 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import * as backend from '../lib/backend'
+import type { SettingsData } from '../lib/backend'
 
-export interface SettingsData {
-  selected_apps: string[]
-  confirmed_model: string
-  preview_model: string
-  allow_preview: boolean
-  onboarding_complete: boolean
-  custom_models: unknown[]
-  plugin_render: string
-  auto_export: boolean
-  default_plugin_id: string | null
-  allow_editing: boolean
-  transcript_variant: 'toolbar' | 'minimal'
-  disabled_plugins: string[]
-  use_keychain: boolean
-}
+export type { SettingsData } from '../lib/backend'
 
 interface SettingsContextValue {
   settings: SettingsData | null
@@ -29,14 +16,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<SettingsData | null>(null)
 
   const refresh = useCallback(async () => {
-    setSettings(await invoke<SettingsData>('get_settings'))
+    setSettings(await backend.getSettings())
   }, [])
 
   const update = useCallback(async (patch: Partial<SettingsData>) => {
     setSettings(prev => {
       if (!prev) return prev
       const next = { ...prev, ...patch }
-      void invoke('save_settings', { newSettings: next })
+      void backend.saveSettings(next)
         .then(refresh)
         .catch(() => refresh())
       return next

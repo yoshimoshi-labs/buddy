@@ -1,13 +1,8 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import * as backend from '../../lib/backend'
+import type { PluginConfig } from '../../plugins/types'
 
-export interface PluginConfig {
-  id: string
-  name: string
-  provider: string
-  model: string
-  template: string
-}
+export type { PluginConfig } from '../../plugins/types'
 
 interface Props {
   plugins: PluginConfig[]
@@ -102,8 +97,8 @@ export default function PluginsSection({
     }
     setPluginSaving(true)
     try {
-      await invoke('save_plugin', { plugin })
-      const updated = await invoke<PluginConfig[]>('get_all_plugins')
+      await backend.savePlugin(plugin)
+      const updated = await backend.getAllPlugins()
       onPluginsChange(updated)
       setEditingPlugin(null)
       setShowAddPlugin(false)
@@ -118,8 +113,8 @@ export default function PluginsSection({
 
   async function handleDeletePlugin(pluginId: string) {
     try {
-      await invoke('delete_plugin', { pluginId })
-      const updated = await invoke<PluginConfig[]>('get_all_plugins')
+      await backend.deletePlugin(pluginId)
+      const updated = await backend.getAllPlugins()
       onPluginsChange(updated)
       onToast('Plugin deleted.')
     } catch (e) {

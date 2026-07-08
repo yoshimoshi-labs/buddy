@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import * as backend from '../lib/backend'
 import type { SessionMeta, SessionSnapshot } from '../session/types'
 import './Sessions.css'
 
@@ -29,7 +29,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
   const titleInputRef = useRef<HTMLInputElement>(null)
 
   const loadList = useCallback(() => {
-    invoke<SessionMeta[]>('list_sessions')
+    backend.listSessions()
       .then(setSessions)
       .catch(e => console.error('list_sessions failed:', e))
   }, [])
@@ -47,7 +47,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
     setExpandedId(id)
     setExpandedSession(null)
     setLoadingId(id)
-    invoke<SessionSnapshot>('load_session', { id })
+    backend.loadSession(id)
       .then(s => {
         setExpandedSession(s)
         setLoadingId(null)
@@ -73,7 +73,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
       setEditingId(null)
       return
     }
-    invoke('rename_session', { id, title: trimmed })
+    backend.renameSession(id, trimmed)
       .then(() => {
         setSessions(prev => prev.map(s => s.id === id ? { ...s, title: trimmed } : s))
         setEditingId(null)
@@ -87,7 +87,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
 
   function handleDelete(e: React.MouseEvent, id: string) {
     e.stopPropagation()
-    invoke('delete_session', { id })
+    backend.deleteSession(id)
       .then(() => {
         setSessions(prev => prev.filter(s => s.id !== id))
         if (expandedId === id) {
@@ -104,7 +104,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
 
   function handleRestore(e: React.MouseEvent, id: string) {
     e.stopPropagation()
-    invoke('restore_session', { id })
+    backend.restoreSession(id)
       .then(() => {
         onToast('Session restored.')
         onRestore()
@@ -117,7 +117,7 @@ export default function Sessions({ onToast, onRestore }: Props) {
 
   function handleExport(e: React.MouseEvent, id: string) {
     e.stopPropagation()
-    invoke<string | null>('export_session', { id })
+    backend.exportSession(id)
       .then(path => {
         if (path) onToast('Session exported.')
       })
