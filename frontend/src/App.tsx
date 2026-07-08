@@ -80,7 +80,7 @@ export default function App() {
           <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} allowEditing={allowEditing} onSetAllowEditing={setAllowEditing} />
         </div>
         {screen === 'sessions' && (
-          <Sessions onToast={showToast} />
+          <Sessions onToast={showToast} onRestore={() => setScreen('transcript')} />
         )}
       </div>
 

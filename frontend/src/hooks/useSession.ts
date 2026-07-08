@@ -80,6 +80,12 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
       } else if (ev.kind === 'thread-upserted') {
         // Streaming complete — finalize the view state.
         stopStreaming(ev.thread.id)
+      } else if (ev.kind === 'thread-deleted') {
+        setThreadViews(v => {
+          const next = { ...v }
+          delete next[ev.id]
+          return next
+        })
       }
     })
 
@@ -192,9 +198,10 @@ export function useSession(onPhaseChange?: (p: RecordingPhase) => void) {
   }, [])
 
   const dismissThread = useCallback((threadId: string) => {
+    invoke('delete_thread', { threadId }).catch(e => console.error('delete_thread failed:', e))
     setThreadViews(v => {
       const prev = v[threadId]
-      if (!prev) return { ...v, [threadId]: { response: '', streaming: false, visible: false, error: false } }
+      if (!prev) return v
       return { ...v, [threadId]: { ...prev, visible: false } }
     })
   }, [])

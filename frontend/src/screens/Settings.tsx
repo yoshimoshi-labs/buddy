@@ -49,9 +49,10 @@ interface Props {
 
 export default function Settings({ onToast, transcriptVariant, onSetVariant, allowEditing, onSetAllowEditing }: Props) {
   const [expanded, setExpanded] = useState({
-    models: true,
+    transcriptionService: true,
     capture: true,
     permissions: true,
+    appearance: true,
     storage: true,
     ai: true,
     plugins: true,
@@ -63,6 +64,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
   const [refreshing, setRefreshing] = useState(false)
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus>({ anthropic: false, gemini: false, openai: false })
+  const [ollamaEndpoint, setOllamaEndpoint] = useState<string | null>(null)
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
@@ -71,6 +73,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
     invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
     invoke<ApiKeyStatus>('get_api_key_status').then(setApiKeyStatus).catch(() => {})
+    invoke<string | null>('get_ollama_endpoint').then(setOllamaEndpoint).catch(() => {})
     invoke<PluginConfig[]>('get_all_plugins').then(setPluginsList).catch(() => {})
   }, [])
 
@@ -237,6 +240,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
       const updated = { ...settings, plugin_render: value }
       await invoke('save_settings', { newSettings: updated })
       setSettings(updated)
+      window.dispatchEvent(new CustomEvent('plugin-render-change', { detail: value }))
     } catch (e) {
       onToast(String(e))
     }
@@ -285,84 +289,77 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     <div className="settings-screen">
       <div className="settings-inner">
 
-        {/* ── Models ──────────────────────────────────────────────── */}
+        {/* ── Transcription Service ────────────────────────────────── */}
         <section className="settings-section">
-          <div className="settings-section-header" onClick={() => toggleSection('models')}>
-            <span className="settings-section-label">Models</span>
-            <span className="settings-section-summary">
-              {readyModels.length > 0 ? `${readyModels.length} installed` : 'None installed'}
-            </span>
+          <div className="settings-section-header" onClick={() => toggleSection('transcriptionService')}>
+            <span className="settings-section-label">Transcription Service</span>
             <div className="settings-flex-gap" />
-            <span className={`settings-chevron${expanded.models ? ' open' : ''}`}>▶</span>
+            <span className={`settings-chevron${expanded.transcriptionService ? ' open' : ''}`}>▶</span>
           </div>
-          {expanded.models && (
-            <ModelsSection
-              modelStates={modelStates}
-              confirmedModel={settings?.confirmed_model ?? ''}
-              previewModel={settings?.preview_model ?? 'moonshine-tiny'}
-              allowPreview={settings?.allow_preview ?? false}
-              onDownload={handleDownload}
-              onDelete={handleDelete}
-              onRemoveCustom={handleRemoveCustom}
-              onSaveCustom={handleSaveCustom}
-              onToast={onToast}
-            />
-          )}
-        </section>
-
-        {/* ── Transcription model ──────────────────────────────────── */}
-        <section className="settings-section">
-          <div className="settings-section-header" style={{ cursor: 'default' }}>
-            <span className="settings-section-label">Transcription model</span>
-            <span className="settings-section-summary">{activeModelEntry?.display ?? '—'}</span>
-          </div>
-          <div className="settings-card">
-            <div className="storage-row">
-              <span className="storage-label">Model</span>
-              <div className="settings-flex-gap" />
-              <select
-                className="storage-select"
-                value={settings?.confirmed_model ?? ''}
-                onChange={e => handleSwap(e.target.value)}
-                disabled={readyModels.length === 0}
-              >
-                {readyModels.length === 0 && <option value="">No models installed</option>}
-                {readyModels.map(m => (
-                  <option key={m.id} value={m.id}>{m.display}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
-
-        {/* ── Allow Preview ────────────────────────────────────────── */}
-        <section className="settings-section">
-          <div className="settings-section-header" style={{ cursor: 'default' }}>
-            <span className="settings-section-label">Allow Preview</span>
-            <div className="settings-flex-gap" />
-            <button
-              className={`toggle-switch${settings?.allow_preview ? ' toggle-switch--on' : ''}`}
-              onClick={handleToggleAllowPreview}
-            />
-          </div>
-          {settings?.allow_preview && (
-            <div className="settings-card anim">
-              <div className="storage-row">
-                <span className="storage-label">Preview model</span>
-                <div className="settings-flex-gap" />
-                <select
-                  className="storage-select"
-                  value={settings?.preview_model ?? ''}
-                  onChange={e => handleSwapPreview(e.target.value)}
-                  disabled={readyModels.length === 0}
-                >
-                  {readyModels.length === 0 && <option value="">No models installed</option>}
-                  {readyModels.map(m => (
-                    <option key={m.id} value={m.id}>{m.display}</option>
-                  ))}
-                </select>
+          {expanded.transcriptionService && (
+            <>
+              <div className="settings-section-header" style={{ cursor: 'default' }}>
+                <span className="settings-section-label">Models</span>
               </div>
-            </div>
+              <ModelsSection
+                modelStates={modelStates}
+                confirmedModel={settings?.confirmed_model ?? ''}
+                previewModel={settings?.preview_model ?? 'moonshine-tiny'}
+                allowPreview={settings?.allow_preview ?? false}
+                onDownload={handleDownload}
+                onDelete={handleDelete}
+                onRemoveCustom={handleRemoveCustom}
+                onSaveCustom={handleSaveCustom}
+                onToast={onToast}
+              />
+              <div className="settings-section-header" style={{ cursor: 'default' }}>
+                <span className="settings-section-label">Transcription model</span>
+              </div>
+              <div className="settings-card">
+                <div className="storage-row">
+                  <span className="storage-label">Model</span>
+                  <div className="settings-flex-gap" />
+                  <select
+                    className="storage-select"
+                    value={settings?.confirmed_model ?? ''}
+                    onChange={e => handleSwap(e.target.value)}
+                    disabled={readyModels.length === 0}
+                  >
+                    {readyModels.length === 0 && <option value="">No models installed</option>}
+                    {readyModels.map(m => (
+                      <option key={m.id} value={m.id}>{m.display}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="settings-section-header" style={{ cursor: 'default' }}>
+                <span className="settings-section-label">Allow Preview</span>
+                <div className="settings-flex-gap" />
+                <button
+                  className={`toggle-switch${settings?.allow_preview ? ' toggle-switch--on' : ''}`}
+                  onClick={handleToggleAllowPreview}
+                />
+              </div>
+              {settings?.allow_preview && (
+                <div className="settings-card anim">
+                  <div className="storage-row">
+                    <span className="storage-label">Preview model</span>
+                    <div className="settings-flex-gap" />
+                    <select
+                      className="storage-select"
+                      value={settings?.preview_model ?? ''}
+                      onChange={e => handleSwapPreview(e.target.value)}
+                      disabled={readyModels.length === 0}
+                    >
+                      {readyModels.length === 0 && <option value="">No models installed</option>}
+                      {readyModels.map(m => (
+                        <option key={m.id} value={m.id}>{m.display}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -401,17 +398,23 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
 
         {/* ── Appearance ──────────────────────────────────────────── */}
         <section className="settings-section">
-          <div className="settings-section-header" style={{ cursor: 'default' }}>
+          <div className="settings-section-header" onClick={() => toggleSection('appearance')}>
             <span className="settings-section-label">Appearance</span>
+            <div className="settings-flex-gap" />
+            <span className={`settings-chevron${expanded.appearance ? ' open' : ''}`}>▶</span>
           </div>
-          <DisplaySection
-            settings={settings as never}
-            transcriptVariant={transcriptVariant}
-            allowEditing={allowEditing}
-            onSetVariant={onSetVariant}
-            onSetAllowEditing={onSetAllowEditing}
-            onSettingsChange={s => setSettings(s as unknown as SettingsData)}
-          />
+          {expanded.appearance && (
+            <DisplaySection
+              settings={settings as never}
+              transcriptVariant={transcriptVariant}
+              allowEditing={allowEditing}
+              pluginRender={settings?.plugin_render ?? 'inline'}
+              onSetVariant={onSetVariant}
+              onSetAllowEditing={onSetAllowEditing}
+              onSetPluginRender={handleSetPluginRender}
+              onSettingsChange={s => setSettings(s as unknown as SettingsData)}
+            />
+          )}
         </section>
 
         {/* ── Transcript Storage ───────────────────────────────────── */}
@@ -440,12 +443,12 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
           {expanded.ai && (
             <ApiKeysSection
               status={apiKeyStatus}
-              pluginRender={settings?.plugin_render ?? 'inline'}
-              onSetPluginRender={handleSetPluginRender}
+              ollamaEndpoint={ollamaEndpoint}
               onToast={onToast}
               onStatusChange={(provider, isSet) =>
                 setApiKeyStatus(prev => ({ ...prev, [provider]: isSet }))
               }
+              onOllamaEndpointChange={setOllamaEndpoint}
             />
           )}
         </section>

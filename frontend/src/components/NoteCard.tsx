@@ -13,6 +13,7 @@ interface Props {
   isSelected: boolean
   showActionBar: boolean
   plugins: PluginConfig[]
+  threadCount?: number
   flipDown?: boolean
   onLineClick: (lineIndex: number, extend: boolean) => void
   onUpdate: (id: string, text: string) => void
@@ -32,6 +33,7 @@ export default function NoteCard({
   isSelected,
   showActionBar,
   plugins,
+  threadCount = 0,
   flipDown = false,
   onLineClick,
   onUpdate,
@@ -92,6 +94,10 @@ export default function NoteCard({
     >⠿</span>
   )
 
+  const threadBadge = threadCount > 0
+    ? <span className="tl-thread-badge">{threadCount}</span>
+    : null
+
   const deleteBtn = (
     <button
       className="nc-delete"
@@ -134,6 +140,7 @@ export default function NoteCard({
           {dragHandle}
           <span className="nc-pill">note</span>
           {textEl}
+          {threadBadge}
           {deleteBtn}
         </div>
       </LineRow>
@@ -174,6 +181,7 @@ export default function NoteCard({
           <div className="nc-label">note</div>
           {textMinimalEl}
         </div>
+        {threadBadge}
         {deleteBtn}
       </div>
     </LineRow>

@@ -61,6 +61,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
   const { plugins, pluginRender } = usePluginConfig()
 
   const [newNoteId, setNewNoteId] = useState<string | null>(null)
+  const [allResponsesCollapsed, setAllResponsesCollapsed] = useState(false)
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null)
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null)
   const dropTargetRef = useRef<string | null>(null)
@@ -308,7 +309,6 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
     }
   }
 
-  const topThreads = pluginRender === 'inline' ? threads.filter(t => t.visible && t.anchor === null) : []
 
   return (
     <div
@@ -342,14 +342,6 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
           {showLines && (
             <div className="transcript-lines">
-              {topThreads.map(t => (
-                <LLMThreadCard
-                  key={t.id}
-                  thread={t}
-                  onRerun={(id) => rerunThread(id, onToast)}
-                  onDismiss={dismissThread}
-                />
-              ))}
               {/* Drop zone before all items */}
               <NoteZone
                 anchorKey="top"
@@ -361,9 +353,12 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
               {items.map((item, lineIndex) => {
                 const isSelected = selection !== null && lineIndex >= selection.start && lineIndex <= selection.end
                 const showActionBar = selection !== null && lineIndex === selection.start
-                const lineThreads = pluginRender === 'inline'
+                const lineThreads = !allResponsesCollapsed && pluginRender === 'inline'
                   ? threads.filter(t => t.visible && t.anchor === item.id)
                   : []
+                const lineThreadCount = threads
+                  .filter(t => t.anchor === item.id)
+                  .reduce((sum, t) => sum + t.turns.filter(turn => turn.role === 'assistant').length, 0)
 
                 if (item.kind === 'note') {
                   return (
@@ -377,6 +372,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                         isSelected={isSelected}
                         showActionBar={showActionBar}
                         plugins={plugins}
+                        threadCount={lineThreadCount}
                         flipDown={lineIndex <= 1}
                         onLineClick={handleLineClick}
                         onUpdate={updateItem}
@@ -417,6 +413,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                       allowEditing={allowEditing}
                       plugins={plugins}
                       threads={lineThreads}
+                      threadCount={lineThreadCount}
                       onLineClick={handleLineClick}
                       onRunPlugin={runPlugin}
                       onRunCustom={runCustom}
@@ -440,7 +437,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
           )}
         </div>
 
-        {pluginRender === 'panel' && panelOpen && (
+        {pluginRender === 'panel' && panelOpen && !allResponsesCollapsed && (
           <ResponseSidePanel
             threads={threads}
             onRerun={(id) => rerunThread(id, onToast)}
@@ -452,6 +449,15 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
       {showControls && (
         <div className="ctrl-bar" style={{ bottom: ctrlBottom }}>
+          {threads.length > 0 && (
+            <button
+              className="ctrl-icon-btn ctrl-icon-btn--field"
+              onClick={() => setAllResponsesCollapsed(c => !c)}
+              title={allResponsesCollapsed ? 'Show all responses' : 'Hide all responses'}
+            >
+              {allResponsesCollapsed ? '▸' : '▾'}
+            </button>
+          )}
           {!isLive && !isPaused && (
             <button className="ctrl-start-pill" onClick={handleStart}>
               <span className="ctrl-dot" />

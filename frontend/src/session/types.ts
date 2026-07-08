@@ -59,6 +59,7 @@ export type SessionEvent =
   | { kind: 'thread-error'; thread_id: string; error: string }
   /** Final, complete thread after streaming finishes. */
   | { kind: 'thread-upserted'; thread: ThreadDto }
+  | { kind: 'thread-deleted'; id: string }
   | { kind: 'status-changed'; status: string }
   | { kind: 'audio-status'; status: string }
   | { kind: 'session-replaced'; session: SessionSnapshot }

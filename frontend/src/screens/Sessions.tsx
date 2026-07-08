@@ -5,6 +5,7 @@ import './Sessions.css'
 
 interface Props {
   onToast: (msg: string) => void
+  onRestore: () => void
 }
 
 function formatDate(ms: number): string {
@@ -18,7 +19,7 @@ function formatDate(ms: number): string {
   })
 }
 
-export default function Sessions({ onToast }: Props) {
+export default function Sessions({ onToast, onRestore }: Props) {
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [expandedSession, setExpandedSession] = useState<SessionSnapshot | null>(null)
@@ -101,6 +102,19 @@ export default function Sessions({ onToast }: Props) {
       })
   }
 
+  function handleRestore(e: React.MouseEvent, id: string) {
+    e.stopPropagation()
+    invoke('restore_session', { id })
+      .then(() => {
+        onToast('Session restored.')
+        onRestore()
+      })
+      .catch(e => {
+        console.error('restore_session failed:', e)
+        onToast('Failed to restore session.')
+      })
+  }
+
   function handleExport(e: React.MouseEvent, id: string) {
     e.stopPropagation()
     invoke<string | null>('export_session', { id })
@@ -157,6 +171,13 @@ export default function Sessions({ onToast }: Props) {
                   </div>
 
                   <div className="session-row-actions">
+                    <button
+                      className="session-action-btn"
+                      title="Restore into transcript"
+                      onClick={e => handleRestore(e, meta.id)}
+                    >
+                      Restore
+                    </button>
                     <button
                       className="session-action-btn"
                       title="Rename"

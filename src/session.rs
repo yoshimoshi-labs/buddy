@@ -222,6 +222,7 @@ pub enum Mutation {
     MoveItem { id: Uuid, after: Anchor },
     AddThread(LLMThread),
     AppendTurns { thread_id: Uuid, turns: Vec<Turn> },
+    DeleteThread { id: Uuid },
     SetStatus(SessionStatus),
     Reset,
 }
@@ -289,19 +290,28 @@ pub fn apply(session: &mut Session, mutation: Mutation) -> Vec<SessionEvent> {
             let Some(idx) = session.items.iter().position(|i| i.id() == id) else {
                 return vec![];
             };
-            // Re-anchor threads hanging off the deleted item to its
-            // predecessor (or the top), so thread anchors never dangle.
-            let fallback = if idx == 0 {
-                Anchor::Top
-            } else {
-                Anchor::AfterItem(session.items[idx - 1].id())
-            };
+            let predecessor = (idx > 0).then(|| session.items[idx - 1].id());
             session.items.remove(idx);
             let mut events = vec![SessionEvent::ItemDeleted { id: id.to_string() }];
-            for thread in &mut session.threads {
-                if thread.anchor == Anchor::AfterItem(id) {
-                    thread.anchor = fallback.clone();
-                    events.push(SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) });
+            if let Some(pred_id) = predecessor {
+                // Re-anchor threads to the predecessor.
+                for thread in &mut session.threads {
+                    if thread.anchor == Anchor::AfterItem(id) {
+                        thread.anchor = Anchor::AfterItem(pred_id);
+                        events.push(SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) });
+                    }
+                }
+            } else {
+                // No predecessor: delete threads rather than orphan them at Top.
+                let mut i = 0;
+                while i < session.threads.len() {
+                    if session.threads[i].anchor == Anchor::AfterItem(id) {
+                        let tid = session.threads[i].id.to_string();
+                        session.threads.remove(i);
+                        events.push(SessionEvent::ThreadDeleted { id: tid });
+                    } else {
+                        i += 1;
+                    }
                 }
             }
             events
@@ -326,6 +336,13 @@ pub fn apply(session: &mut Session, mutation: Mutation) -> Vec<SessionEvent> {
             };
             thread.turns.extend(turns);
             vec![SessionEvent::ThreadUpserted { thread: ThreadDto::from(&*thread) }]
+        }
+        Mutation::DeleteThread { id } => {
+            let Some(idx) = session.threads.iter().position(|t| t.id == id) else {
+                return vec![];
+            };
+            session.threads.remove(idx);
+            vec![SessionEvent::ThreadDeleted { id: id.to_string() }]
         }
         Mutation::SetStatus(status) => {
             session.status = status;
@@ -530,6 +547,7 @@ pub enum SessionEvent {
     /// Final, complete thread — emitted via `Mutation::AddThread` /
     /// `Mutation::AppendTurns` after streaming finishes.
     ThreadUpserted { thread: ThreadDto },
+    ThreadDeleted { id: String },
     StatusChanged { status: String },
     AudioStatus { status: String },
     SessionReplaced { session: SessionSnapshotDto },
@@ -708,9 +726,13 @@ mod tests {
         ));
         assert_eq!(s.threads[0].anchor, Anchor::AfterItem(id1));
 
-        // Deleting the first (now only) item re-anchors to the top.
-        apply(&mut s, Mutation::DeleteItem { id: id1 });
-        assert_eq!(s.threads[0].anchor, Anchor::Top);
+        // Deleting the first (now only) item deletes threads anchored to it.
+        let ev2 = apply(&mut s, Mutation::DeleteItem { id: id1 });
+        assert!(matches!(
+            ev2.as_slice(),
+            [SessionEvent::ItemDeleted { .. }, SessionEvent::ThreadDeleted { .. }]
+        ));
+        assert!(s.threads.is_empty());
     }
 
     #[test]

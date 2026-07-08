@@ -69,6 +69,13 @@ pub fn move_item(state: State<'_, App>, id: String, after: Option<String>) -> Re
     Ok(())
 }
 
+#[tauri::command]
+pub fn delete_thread(state: State<'_, App>, thread_id: String) -> Result<(), String> {
+    let id = parse_uuid(&thread_id)?;
+    state.session.apply(Mutation::DeleteThread { id });
+    Ok(())
+}
+
 // ─── export (current session) ───────────────────────────────────────────────
 
 #[tauri::command]
@@ -114,6 +121,13 @@ pub fn rename_session(state: State<'_, App>, id: String, title: String) -> Resul
 #[tauri::command]
 pub fn delete_session(state: State<'_, App>, id: String) -> Result<(), String> {
     state.store.delete(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn restore_session(state: State<'_, App>, id: String) -> Result<(), String> {
+    let session = state.store.load(&id).map_err(|e| e.to_string())?;
+    state.session.replace(session);
+    Ok(())
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 mod anthropic;
 mod gemini;
+pub mod ollama;
 mod openai;
 pub mod config;
 pub mod provider;
@@ -19,6 +20,7 @@ pub fn expand_template(template: &str, selection_text: &str, prompt: Option<&str
 
 use anthropic::AnthropicProvider;
 use gemini::GeminiProvider;
+use ollama::OllamaProvider;
 use openai::OpenAIProvider;
 
 pub struct ProviderFactory;
@@ -29,6 +31,7 @@ impl ProviderFactory {
             "anthropic" => Ok(Box::new(AnthropicProvider)),
             "gemini" => Ok(Box::new(GeminiProvider)),
             "openai" => Ok(Box::new(OpenAIProvider)),
+            "ollama" => Ok(Box::new(OllamaProvider::from_config())),
             other => Err(anyhow::anyhow!("Unknown provider: {other}")),
         }
     }

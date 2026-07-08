@@ -120,6 +120,36 @@ impl SessionService {
         self.sink.emit_session(event);
     }
 
+    /// Replace the active session with a previously stored one and broadcast
+    /// the replacement to the frontend. The restored session's status is forced
+    /// to `Idle` so the user can start a new recording on top of it.
+    pub fn replace(&self, mut session: Session) {
+        // Compact the outgoing session before discarding it.
+        {
+            let s = self.session.lock().unwrap();
+            let guard = self.handle.lock().unwrap();
+            if let Some(handle) = &*guard {
+                handle.compact(&s);
+            }
+        }
+
+        session.status = SessionStatus::Idle;
+        let dto = SessionSnapshotDto::from(&session);
+
+        {
+            let mut s = self.session.lock().unwrap();
+            *s = session;
+        }
+
+        let new_handle = {
+            let s = self.session.lock().unwrap();
+            self.store.create_handle(&s).ok()
+        };
+        *self.handle.lock().unwrap() = new_handle;
+
+        self.sink.emit_session(&SessionEvent::SessionReplaced { session: dto });
+    }
+
     /// Write the current snapshot and truncate the journal (called on stop/close).
     pub fn compact(&self) {
         let s = self.session.lock().unwrap();

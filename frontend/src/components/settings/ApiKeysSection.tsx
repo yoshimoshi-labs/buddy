@@ -59,15 +59,67 @@ function KeyRow({ label, sub, placeholder, provider, isSet, onToast, onStatusCha
   )
 }
 
-interface Props {
-  status: ApiKeyStatus
-  pluginRender: string
-  onSetPluginRender: (v: string) => void
+interface OllamaRowProps {
+  currentEndpoint: string | null
   onToast: (msg: string) => void
-  onStatusChange: (provider: 'anthropic' | 'gemini' | 'openai', isSet: boolean) => void
+  onEndpointChange: (endpoint: string | null) => void
 }
 
-export default function ApiKeysSection({ status, pluginRender, onSetPluginRender, onToast, onStatusChange }: Props) {
+function OllamaRow({ currentEndpoint, onToast, onEndpointChange }: OllamaRowProps) {
+  const [value, setValue] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const displayEndpoint = currentEndpoint ?? 'http://localhost:11434'
+  const isCustom = currentEndpoint !== null
+
+  async function handleSave() {
+    setSaving(true)
+    try {
+      const trimmed = value.trim() || null
+      await invoke('set_ollama_endpoint', { endpoint: trimmed })
+      onEndpointChange(trimmed)
+      setValue('')
+      onToast(trimmed ? 'Ollama endpoint saved.' : 'Ollama endpoint reset to default.')
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="ai-row-info" style={{ display: 'contents' }}>
+      <div className="ai-row-info">
+        <span className="ai-row-label">Ollama Endpoint</span>
+        <span className="ai-row-sub">Local Ollama server — default is http://localhost:11434</span>
+      </div>
+      {isCustom && !value && (
+        <span className="ai-key-set-badge">● {displayEndpoint}</span>
+      )}
+      <input
+        className="ai-key-input"
+        type="text"
+        placeholder={isCustom ? '(leave blank to reset to default)' : 'http://localhost:11434'}
+        value={value}
+        onChange={e => setValue(e.target.value)}
+        onKeyDown={e => e.key === 'Enter' && handleSave()}
+      />
+      <button className="sa-btn" onClick={handleSave} disabled={saving}>
+        {saving ? 'Saving…' : value.trim() ? 'Save' : isCustom ? 'Reset' : 'Save'}
+      </button>
+    </div>
+  )
+}
+
+interface Props {
+  status: ApiKeyStatus
+  ollamaEndpoint: string | null
+  onToast: (msg: string) => void
+  onStatusChange: (provider: 'anthropic' | 'gemini' | 'openai', isSet: boolean) => void
+  onOllamaEndpointChange: (endpoint: string | null) => void
+}
+
+export default function ApiKeysSection({ status, ollamaEndpoint, onToast, onStatusChange, onOllamaEndpointChange }: Props) {
   return (
     <div className="anim">
       <div className="settings-card">
@@ -105,28 +157,16 @@ export default function ApiKeysSection({ status, pluginRender, onSetPluginRender
           />
         </div>
         <div className="ai-row ai-row--divider">
-          <div className="ai-row-info">
-            <span className="ai-row-label">Response display</span>
-            <span className="ai-row-sub">Where LLM responses appear</span>
-          </div>
-          <div className="ai-segment">
-            <button
-              className={`ai-segment-btn${pluginRender === 'inline' ? ' active' : ''}`}
-              onClick={() => onSetPluginRender('inline')}
-            >
-              Inline
-            </button>
-            <button
-              className={`ai-segment-btn${pluginRender === 'panel' ? ' active' : ''}`}
-              onClick={() => onSetPluginRender('panel')}
-            >
-              Side panel
-            </button>
-          </div>
+          <OllamaRow
+            currentEndpoint={ollamaEndpoint}
+            onToast={onToast}
+            onEndpointChange={onOllamaEndpointChange}
+          />
         </div>
       </div>
       <p className="storage-hint">
-        Keys are stored in the macOS Keychain — never in a settings file on disk.
+        API keys are stored in the macOS Keychain — never in a settings file on disk.
+        Ollama runs locally; no API key is required.
       </p>
     </div>
   )

@@ -10,8 +10,10 @@ interface Props {
   settings: SettingsData | null
   transcriptVariant: 'toolbar' | 'minimal'
   allowEditing: boolean
+  pluginRender: string
   onSetVariant: (v: 'toolbar' | 'minimal') => void
   onSetAllowEditing: (v: boolean) => void
+  onSetPluginRender: (v: string) => void
   onSettingsChange: (s: SettingsData) => void
 }
 
@@ -19,8 +21,10 @@ export default function DisplaySection({
   settings,
   transcriptVariant,
   allowEditing,
+  pluginRender,
   onSetVariant,
   onSetAllowEditing,
+  onSetPluginRender,
   onSettingsChange,
 }: Props) {
   return (
@@ -65,6 +69,27 @@ export default function DisplaySection({
             }
           }}
         />
+      </div>
+      <div className="settings-card storage-row" style={{ marginTop: 1 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span className="storage-label">Response display</span>
+          <span className="ai-row-sub">Where LLM responses appear</span>
+        </div>
+        <div className="settings-flex-gap" />
+        <div className="ai-segment">
+          <button
+            className={`ai-segment-btn${pluginRender === 'inline' ? ' active' : ''}`}
+            onClick={() => onSetPluginRender('inline')}
+          >
+            Inline
+          </button>
+          <button
+            className={`ai-segment-btn${pluginRender === 'panel' ? ' active' : ''}`}
+            onClick={() => onSetPluginRender('panel')}
+          >
+            Side panel
+          </button>
+        </div>
       </div>
     </>
   )

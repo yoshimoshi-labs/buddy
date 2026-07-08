@@ -36,6 +36,8 @@ pub fn run() {
             save_settings,
             get_api_key_status,
             set_api_key,
+            get_ollama_endpoint,
+            set_ollama_endpoint,
             list_running_apps,
             start_recording,
             pause_recording,
@@ -54,6 +56,7 @@ pub fn run() {
             update_item,
             delete_item,
             move_item,
+            delete_thread,
             open_system_settings,
             check_permissions,
             get_plugins,
@@ -67,6 +70,7 @@ pub fn run() {
             rename_session,
             delete_session,
             export_session,
+            restore_session,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash

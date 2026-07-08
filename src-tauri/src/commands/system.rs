@@ -3,6 +3,7 @@
 use serde::Serialize;
 use tauri::State;
 
+use buddy::plugins::ollama::ENDPOINT_KEY;
 use buddy::secrets::{self as secrets_mod, KeyringStore, SecretStore};
 use buddy::services::App;
 use buddy::settings::{self, RunningApp, Settings};
@@ -106,6 +107,23 @@ pub fn check_permissions() -> PermissionStatus {
     {
         PermissionStatus { microphone: false, screen_recording: false }
     }
+}
+
+#[tauri::command]
+pub fn get_ollama_endpoint() -> Option<String> {
+    std::env::var("OLLAMA_HOST")
+        .ok()
+        .or_else(|| KeyringStore.get(ENDPOINT_KEY).ok().flatten())
+}
+
+#[tauri::command]
+pub fn set_ollama_endpoint(endpoint: Option<String>) -> Result<(), String> {
+    let store = KeyringStore;
+    let result = match endpoint.as_deref() {
+        Some(e) if !e.is_empty() => store.set(ENDPOINT_KEY, e),
+        _ => store.delete(ENDPOINT_KEY),
+    };
+    result.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

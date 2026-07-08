@@ -27,6 +27,60 @@ const emptyPlugin: PluginConfig = {
   template: '{{selection}}',
 }
 
+function PluginForm({ plugin, onChange, onCancel, onSave, isBuiltin, saving }: {
+  plugin: PluginConfig
+  onChange: (p: PluginConfig) => void
+  onCancel: () => void
+  onSave: () => void
+  isBuiltin: boolean
+  saving: boolean
+}) {
+  return (
+    <div className="plugin-form">
+      {!isBuiltin && (
+        <div className="plugin-form-row">
+          <label className="plugin-form-label">ID</label>
+          <input className="plugin-form-input" value={plugin.id}
+            onChange={e => onChange({ ...plugin, id: e.target.value })} />
+        </div>
+      )}
+      <div className="plugin-form-row">
+        <label className="plugin-form-label">Name</label>
+        <input className="plugin-form-input" value={plugin.name}
+          onChange={e => onChange({ ...plugin, name: e.target.value })} />
+      </div>
+      <div className="plugin-form-row">
+        <label className="plugin-form-label">Provider</label>
+        <select className="storage-select" value={plugin.provider}
+          onChange={e => onChange({ ...plugin, provider: e.target.value })}>
+          <option value="anthropic">Anthropic</option>
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Gemini</option>
+          <option value="ollama">Ollama (local)</option>
+        </select>
+      </div>
+      <div className="plugin-form-row">
+        <label className="plugin-form-label">Model</label>
+        <input className="plugin-form-input" value={plugin.model}
+          onChange={e => onChange({ ...plugin, model: e.target.value })} />
+      </div>
+      {!isBuiltin && (
+        <div className="plugin-form-row">
+          <label className="plugin-form-label">Template</label>
+          <input className="plugin-form-input" value={plugin.template}
+            onChange={e => onChange({ ...plugin, template: e.target.value })} />
+        </div>
+      )}
+      <div className="plugin-form-actions">
+        <button className="sa-btn sa-btn--muted" onClick={onCancel}>Cancel</button>
+        <button className="sa-btn" onClick={onSave} disabled={saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function PluginsSection({
   plugins,
   disabledPlugins,
@@ -73,58 +127,6 @@ export default function PluginsSection({
     }
   }
 
-  function PluginForm({ plugin, onChange, onCancel, onSave, isBuiltin }: {
-    plugin: PluginConfig
-    onChange: (p: PluginConfig) => void
-    onCancel: () => void
-    onSave: () => void
-    isBuiltin: boolean
-  }) {
-    return (
-      <div className="plugin-form">
-        {!isBuiltin && (
-          <div className="plugin-form-row">
-            <label className="plugin-form-label">ID</label>
-            <input className="plugin-form-input" value={plugin.id}
-              onChange={e => onChange({ ...plugin, id: e.target.value })} />
-          </div>
-        )}
-        <div className="plugin-form-row">
-          <label className="plugin-form-label">Name</label>
-          <input className="plugin-form-input" value={plugin.name}
-            onChange={e => onChange({ ...plugin, name: e.target.value })} />
-        </div>
-        <div className="plugin-form-row">
-          <label className="plugin-form-label">Provider</label>
-          <select className="storage-select" value={plugin.provider}
-            onChange={e => onChange({ ...plugin, provider: e.target.value })}>
-            <option value="anthropic">Anthropic</option>
-            <option value="openai">OpenAI</option>
-            <option value="gemini">Gemini</option>
-          </select>
-        </div>
-        <div className="plugin-form-row">
-          <label className="plugin-form-label">Model</label>
-          <input className="plugin-form-input" value={plugin.model}
-            onChange={e => onChange({ ...plugin, model: e.target.value })} />
-        </div>
-        {!isBuiltin && (
-          <div className="plugin-form-row">
-            <label className="plugin-form-label">Template</label>
-            <input className="plugin-form-input" value={plugin.template}
-              onChange={e => onChange({ ...plugin, template: e.target.value })} />
-          </div>
-        )}
-        <div className="plugin-form-actions">
-          <button className="sa-btn sa-btn--muted" onClick={onCancel}>Cancel</button>
-          <button className="sa-btn" onClick={onSave} disabled={pluginSaving}>
-            {pluginSaving ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="anim">
       <div className="settings-card">
@@ -142,6 +144,7 @@ export default function PluginsSection({
                   onCancel={() => setEditingPlugin(null)}
                   onSave={() => handleSavePlugin(editingPlugin)}
                   isBuiltin={isBuiltin}
+                  saving={pluginSaving}
                 />
               </div>
             )
@@ -181,6 +184,7 @@ export default function PluginsSection({
               onCancel={() => { setShowAddPlugin(false); setNewPlugin(emptyPlugin) }}
               onSave={() => handleSavePlugin(newPlugin)}
               isBuiltin={false}
+              saving={pluginSaving}
             />
           </div>
         ) : (

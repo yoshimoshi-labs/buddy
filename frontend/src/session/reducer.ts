@@ -62,6 +62,8 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       return state
     case 'thread-upserted':
       return { ...state, threads: upsertById(state.threads, event.thread) }
+    case 'thread-deleted':
+      return { ...state, threads: state.threads.filter(t => t.id !== event.id) }
     case 'status-changed':
       return { ...state, status: event.status }
     case 'audio-status':

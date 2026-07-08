@@ -14,6 +14,7 @@ interface Props {
   allowEditing?: boolean
   plugins?: PluginConfig[]
   threads?: ActiveThread[]
+  threadCount?: number
   onLineClick?: (lineIndex: number, extend: boolean) => void
   onRunPlugin?: (pluginId: string) => void
   onRunCustom?: (prompt: string) => void
@@ -42,6 +43,7 @@ export default function TranscriptLine({
   allowEditing = false,
   plugins = [],
   threads = [],
+  threadCount = 0,
   onLineClick,
   onRunPlugin,
   onRunCustom,
@@ -112,6 +114,10 @@ export default function TranscriptLine({
     >×</button>
   ) : null
 
+  const threadBadge = threadCount > 0
+    ? <span className="tl-thread-badge">{threadCount}</span>
+    : null
+
   const content = variant === 'toolbar' ? (
     <div
       className="tl-toolbar"
@@ -133,6 +139,7 @@ export default function TranscriptLine({
       ) : (
         <span className="tl-text" style={textStyle}>{item.text}</span>
       )}
+      {threadBadge}
       {deleteBtn}
     </div>
   ) : (
@@ -151,6 +158,7 @@ export default function TranscriptLine({
       ) : (
         <div className="tl-text-minimal" style={textStyle}>{item.text}</div>
       )}
+      {threadBadge}
       {deleteBtn}
     </div>
   )
