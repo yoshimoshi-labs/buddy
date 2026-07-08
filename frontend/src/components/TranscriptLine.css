@@ -91,8 +91,8 @@
 
 .tl-delete:hover {
   opacity: 1 !important;
-  background: color-mix(in srgb, #ff453a 15%, transparent);
-  color: #ff453a;
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
 }
 
 .tl-minimal {
@@ -113,7 +113,7 @@
   height: 17px;
   padding: 0 5px;
   border-radius: 9px;
-  background: #0a84ff;
+  background: var(--accent);
   color: #fff;
   font-size: 10px;
   font-weight: 700;

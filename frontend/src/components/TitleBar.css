@@ -75,9 +75,15 @@
   background: var(--hover);
 }
 
+.titlebar-btn--icon {
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .titlebar-btn--accent {
   font-weight: 600;
-  padding: 6px 16px;
   border: none;
   background: var(--accent);
   color: #fff;

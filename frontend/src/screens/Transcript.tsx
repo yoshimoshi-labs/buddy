@@ -465,7 +465,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
             </button>
           )}
           {isLive && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--accent" onClick={togglePause} title="Pause">
+            <button className="ctrl-icon-btn ctrl-icon-btn--pause" onClick={togglePause} title="Pause">
               <span className="icon-pause">
                 <span />
                 <span />
@@ -473,7 +473,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
             </button>
           )}
           {isPaused && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--accent" onClick={togglePause} title="Resume">
+            <button className="ctrl-icon-btn ctrl-icon-btn--resume" onClick={togglePause} title="Resume">
               <span className="icon-play" />
             </button>
           )}

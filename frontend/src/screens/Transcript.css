@@ -85,8 +85,8 @@
 
 .note-zone-add:hover {
   opacity: 1 !important;
-  background: color-mix(in srgb, #ff9f0a 20%, transparent);
-  color: #ff9f0a;
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
 }
 
 /* Drop target state — enlarge the hit area while a note is being dragged */
@@ -96,7 +96,7 @@
 
 .note-zone--active::before {
   opacity: 1 !important;
-  background: #ff9f0a;
+  background: var(--warning);
   height: 2px;
 }
 
@@ -234,8 +234,16 @@
   background: var(--accent);
 }
 
+.ctrl-icon-btn--pause {
+  background: var(--recording);
+}
+
+.ctrl-icon-btn--resume {
+  background: var(--success);
+}
+
 .ctrl-icon-btn--stop {
-  background: #ff453a;
+  background: var(--danger);
 }
 
 .ctrl-icon-btn--field {

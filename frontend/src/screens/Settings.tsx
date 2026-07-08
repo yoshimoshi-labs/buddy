@@ -280,7 +280,6 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     }
   }
 
-  const activeModelEntry = modelStates.find(m => m.id === settings?.confirmed_model)
   const readyModels = modelStates.filter(m => m.state.status === 'ready')
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary = selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`

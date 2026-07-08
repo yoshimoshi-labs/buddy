@@ -442,11 +442,11 @@
 }
 
 .perm-dot--granted {
-  background: #34c759;
+  background: var(--success);
 }
 
 .perm-dot--denied {
-  background: #ff3b30;
+  background: var(--danger);
 }
 
 .perm-dot--loading {

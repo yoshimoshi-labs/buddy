@@ -1,3 +1,4 @@
+import { Sun, Moon, Settings, Check } from 'lucide-react'
 import './TitleBar.css'
 
 interface Props {
@@ -24,20 +25,22 @@ export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoS
       <div className="titlebar-spacer" />
 
       <div className="titlebar-actions">
-        <button className="titlebar-btn" onClick={onToggleDark}>
-          {dark ? 'Light' : 'Dark'}
+        {screen === 'transcript' && (
+          <button className="titlebar-btn" onClick={onGoSessions}>Sessions</button>
+        )}
+        <button className="titlebar-btn titlebar-btn--icon" onClick={onToggleDark} title={dark ? 'Switch to light' : 'Switch to dark'}>
+          {dark ? <Sun size={15} /> : <Moon size={15} />}
         </button>
         {screen === 'transcript' && (
-          <>
-            <button className="titlebar-btn" onClick={onGoSessions}>Sessions</button>
-            <button className="titlebar-btn" onClick={onGoSettings}>Settings</button>
-          </>
+          <button className="titlebar-btn titlebar-btn--icon" onClick={onGoSettings} title="Settings">
+            <Settings size={15} />
+          </button>
         )}
         {screen === 'sessions' && (
-          <button className="titlebar-btn titlebar-btn--accent" onClick={onGoTranscript}>Done</button>
+          <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onGoTranscript} title="Done"><Check size={15} /></button>
         )}
         {screen === 'settings' && (
-          <button className="titlebar-btn titlebar-btn--accent" onClick={onGoTranscript}>Done</button>
+          <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onGoTranscript} title="Done"><Check size={15} /></button>
         )}
       </div>
     </div>
