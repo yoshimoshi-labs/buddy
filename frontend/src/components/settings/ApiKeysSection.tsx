@@ -114,16 +114,28 @@ function OllamaRow({ currentEndpoint, onToast, onEndpointChange }: OllamaRowProp
 interface Props {
   status: ApiKeyStatus
   ollamaEndpoint: string | null
+  useKeychain: boolean
   onToast: (msg: string) => void
   onStatusChange: (provider: 'anthropic' | 'gemini' | 'openai', isSet: boolean) => void
   onOllamaEndpointChange: (endpoint: string | null) => void
+  onToggleKeychain: () => void
 }
 
-export default function ApiKeysSection({ status, ollamaEndpoint, onToast, onStatusChange, onOllamaEndpointChange }: Props) {
+export default function ApiKeysSection({ status, ollamaEndpoint, useKeychain, onToast, onStatusChange, onOllamaEndpointChange, onToggleKeychain }: Props) {
   return (
     <div className="anim">
       <div className="settings-card">
         <div className="ai-row">
+          <div className="ai-row-info">
+            <span className="ai-row-label">Store keys in Keychain</span>
+            <span className="ai-row-sub">When off, keys are stored in ~/.config/buddy/dev-secrets.json</span>
+          </div>
+          <button
+            className={`toggle-switch${useKeychain ? ' toggle-switch--on' : ''}`}
+            onClick={onToggleKeychain}
+          />
+        </div>
+        <div className="ai-row ai-row--divider">
           <KeyRow
             label="Anthropic API Key"
             sub="Used by all Anthropic-powered plugins"
@@ -164,10 +176,17 @@ export default function ApiKeysSection({ status, ollamaEndpoint, onToast, onStat
           />
         </div>
       </div>
-      <p className="storage-hint">
-        API keys are stored in the macOS Keychain — never in a settings file on disk.
-        Ollama runs locally; no API key is required.
-      </p>
+      {useKeychain ? (
+        <p className="storage-hint">
+          API keys are stored in the macOS Keychain — never in a settings file on disk.
+          Ollama runs locally; no API key is required.
+        </p>
+      ) : (
+        <p className="storage-hint">
+          API keys are stored in ~/.config/buddy/dev-secrets.json (plain JSON, not encrypted).
+          Ollama runs locally; no API key is required.
+        </p>
+      )}
     </div>
   )
 }

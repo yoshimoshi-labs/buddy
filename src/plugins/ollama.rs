@@ -5,8 +5,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use super::provider::{CompletionRequest, LLMProvider};
-use crate::secrets::KeyringStore;
-use crate::secrets::SecretStore;
+use crate::secrets;
 use crate::session::Role;
 
 pub const DEFAULT_ENDPOINT: &str = "http://localhost:11434";
@@ -20,7 +19,7 @@ impl OllamaProvider {
     pub fn from_config() -> Self {
         let endpoint = std::env::var("OLLAMA_HOST")
             .ok()
-            .or_else(|| KeyringStore.get(ENDPOINT_KEY).ok().flatten())
+            .or_else(|| secrets::active_store().get(ENDPOINT_KEY).ok().flatten())
             .unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
         Self { endpoint }
     }

@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::State;
 
 use buddy::plugins::ollama::ENDPOINT_KEY;
-use buddy::secrets::{self as secrets_mod, KeyringStore, SecretStore};
+use buddy::secrets::{self as secrets_mod};
 use buddy::services::App;
 use buddy::settings::{self, RunningApp, Settings};
 
@@ -18,7 +18,7 @@ pub fn save_settings(state: State<'_, App>, new_settings: Settings) -> Result<()
     // API key fields are skip_serializing on Settings — they're accepted here for backwards
     // compatibility so the frontend can still send them, but we intercept and route to keychain.
     let mut s = new_settings;
-    let store = KeyringStore;
+    let store = secrets_mod::active_store();
     let pairs = [
         (&mut s.anthropic_api_key, "anthropic_api_key"),
         (&mut s.google_gemini_api_key, "google_gemini_api_key"),
@@ -63,7 +63,7 @@ pub fn set_api_key(provider: String, key: Option<String>) -> Result<(), String> 
         "openai" => "openai_api_key",
         _ => return Err(format!("Unknown provider: {provider}")),
     };
-    let store = KeyringStore;
+    let store = secrets_mod::active_store();
     let result = match key.as_deref() {
         Some(k) if !k.is_empty() => store.set(keychain_key, k),
         _ => store.delete(keychain_key),
@@ -113,17 +113,31 @@ pub fn check_permissions() -> PermissionStatus {
 pub fn get_ollama_endpoint() -> Option<String> {
     std::env::var("OLLAMA_HOST")
         .ok()
-        .or_else(|| KeyringStore.get(ENDPOINT_KEY).ok().flatten())
+        .or_else(|| secrets_mod::active_store().get(ENDPOINT_KEY).ok().flatten())
 }
 
 #[tauri::command]
 pub fn set_ollama_endpoint(endpoint: Option<String>) -> Result<(), String> {
-    let store = KeyringStore;
+    let store = secrets_mod::active_store();
     let result = match endpoint.as_deref() {
         Some(e) if !e.is_empty() => store.set(ENDPOINT_KEY, e),
         _ => store.delete(ENDPOINT_KEY),
     };
     result.map_err(|e| e.to_string())
+}
+
+const MIGRATABLE_KEYS: &[&str] =
+    &["anthropic_api_key", "google_gemini_api_key", "openai_api_key", "ollama_endpoint"];
+
+#[tauri::command]
+pub fn toggle_keychain_storage(state: State<'_, App>, enable: bool) -> Result<(), String> {
+    let mut current = state.settings.get();
+    if current.use_keychain == enable {
+        return Ok(());
+    }
+    secrets_mod::migrate(!enable, MIGRATABLE_KEYS).map_err(|e| e.to_string())?;
+    current.use_keychain = enable;
+    state.settings.set(current)
 }
 
 #[tauri::command]

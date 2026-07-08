@@ -57,6 +57,7 @@ pub fn run() {
             delete_item,
             move_item,
             delete_thread,
+            toggle_keychain_storage,
             open_system_settings,
             check_permissions,
             get_plugins,

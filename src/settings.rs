@@ -84,6 +84,8 @@ pub struct Settings {
     pub disabled_plugins: Vec<String>,
     #[serde(default)]
     pub allow_preview: bool,
+    #[serde(default)]
+    pub use_keychain: bool,
 }
 
 fn default_plugin_render() -> String {
@@ -116,6 +118,7 @@ impl Default for Settings {
             transcript_variant: default_transcript_variant(),
             disabled_plugins: Vec::new(),
             allow_preview: false,
+            use_keychain: false,
         }
     }
 }
@@ -153,10 +156,9 @@ pub fn load() -> Settings {
 }
 
 /// If any plaintext API keys are present (loaded from an old settings.toml), move them to the
-/// OS keychain and save settings back so the plaintext version is removed from disk.
+/// active secret store and save settings back so the plaintext version is removed from disk.
 fn migrate_api_keys_to_keychain(settings: &mut Settings) {
-    use crate::secrets::{KeyringStore, SecretStore};
-    let store = KeyringStore;
+    let store = crate::secrets::active_store();
     let mut migrated = false;
 
     let keys = [
@@ -186,6 +188,15 @@ fn migrate_api_keys_to_keychain(settings: &mut Settings) {
 pub fn save(settings: &Settings) -> Result<()> {
     confy::store(APP_NAME, CONFIG_NAME, settings)?;
     Ok(())
+}
+
+/// Reads `use_keychain` from the on-disk config. Falls back to `false` on error.
+/// Called by `secrets::active_store()` on every secret access — acceptable since
+/// secret operations are not on a hot path.
+pub fn load_use_keychain() -> bool {
+    confy::load::<Settings>(APP_NAME, CONFIG_NAME)
+        .map(|s| s.use_keychain)
+        .unwrap_or(false)
 }
 
 /// A running application as reported by buddy-sck-helper --list.

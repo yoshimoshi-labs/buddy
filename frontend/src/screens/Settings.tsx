@@ -37,6 +37,7 @@ interface SettingsData {
   allow_editing: boolean
   transcript_variant: string
   disabled_plugins: string[]
+  use_keychain: boolean
 }
 
 interface Props {
@@ -280,6 +281,17 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     }
   }
 
+  async function handleToggleKeychain() {
+    if (!settings) return
+    const enable = !settings.use_keychain
+    try {
+      await invoke('toggle_keychain_storage', { enable })
+      setSettings({ ...settings, use_keychain: enable })
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
   const readyModels = modelStates.filter(m => m.state.status === 'ready')
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary = selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`
@@ -443,11 +455,13 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
             <ApiKeysSection
               status={apiKeyStatus}
               ollamaEndpoint={ollamaEndpoint}
+              useKeychain={settings?.use_keychain ?? false}
               onToast={onToast}
               onStatusChange={(provider, isSet) =>
                 setApiKeyStatus(prev => ({ ...prev, [provider]: isSet }))
               }
               onOllamaEndpointChange={setOllamaEndpoint}
+              onToggleKeychain={handleToggleKeychain}
             />
           )}
         </section>
