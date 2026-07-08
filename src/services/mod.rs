@@ -8,6 +8,7 @@
 //! with no `unsafe`.
 
 pub mod models;
+pub mod plugin_runner;
 pub mod plugins;
 pub mod recording;
 pub mod session;
@@ -20,6 +21,7 @@ use crate::session::SessionEvent;
 use crate::store::SessionStore;
 
 pub use models::{ModelService, ModelStateEntry, ModelUiState};
+pub use plugin_runner::{PluginRunner, RunRequest};
 pub use plugins::PluginService;
 pub use recording::RecordingService;
 pub use session::SessionService;
@@ -45,7 +47,8 @@ pub struct App {
     pub session: Arc<SessionService>,
     pub recording: RecordingService,
     pub models: Arc<ModelService>,
-    pub plugins: PluginService,
+    pub plugins: Arc<PluginService>,
+    pub plugin_runner: PluginRunner,
     pub settings: Arc<SettingsService>,
     pub store: Arc<SessionStore>,
     /// Number of sessions recovered from crashed journals on startup.
@@ -62,13 +65,15 @@ impl App {
         let session = Arc::new(SessionService::new(Arc::clone(&sink), Arc::clone(&store)));
         let models = Arc::new(ModelService::new(Arc::clone(&settings), Arc::clone(&sink)));
         let recording = RecordingService::new(Arc::clone(&session));
-        let plugins = PluginService::new(Arc::clone(&settings));
+        let plugins = Arc::new(PluginService::new(Arc::clone(&settings)));
+        let plugin_runner = PluginRunner::new(Arc::clone(&plugins), Arc::clone(&session));
 
         Self {
             session,
             recording,
             models,
             plugins,
+            plugin_runner,
             settings,
             store,
             recovered_count,

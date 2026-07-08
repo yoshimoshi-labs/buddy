@@ -637,6 +637,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokenizers",
+ "tokio",
  "toml 0.8.2",
  "ureq 2.12.1",
  "uuid",
