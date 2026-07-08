@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "clean": "rm -rf node_modules dist && cargo clean --manifest-path ../Cargo.toml && rm -f ../out.pcm"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",
