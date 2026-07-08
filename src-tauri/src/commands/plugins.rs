@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tauri::State;
 
-use buddy::plugins::{CompletionRequest, PluginConfig, ProviderFactory};
+use buddy::plugins::{CompletionRequest, PluginConfig, ProviderKind};
 use buddy::services::App;
 use buddy::session::{Anchor, LLMThread, Mutation, Selection, SessionEvent, ThreadDto, Turn};
 
@@ -47,13 +47,12 @@ fn parse_item_ids(ids: &[String]) -> Vec<uuid::Uuid> {
 async fn run_streaming(
     session: Arc<buddy::services::SessionService>,
     req: CompletionRequest,
-    provider_name: String,
+    provider: ProviderKind,
     thread_id: uuid::Uuid,
 ) -> Result<String, String> {
     let thread_id_str = thread_id.to_string();
     tokio::task::spawn_blocking(move || {
-        let provider =
-            ProviderFactory::get(&provider_name).map_err(|e| e.to_string())?;
+        let provider = provider.build();
         let mut full = String::new();
         provider
             .stream_complete(&req, &mut |delta| {
@@ -99,7 +98,7 @@ pub async fn invoke_plugin(
         anchor: anchor_val.clone(),
         selection: selection_val.clone(),
         turns: vec![Turn::user(&resolved.prompt)],
-        provider: resolved.provider.clone(),
+        provider: resolved.provider.as_str().to_string(),
         model: resolved.model.clone(),
     };
     session.emit_raw(&SessionEvent::ThreadStarted { thread: ThreadDto::from(&placeholder) });
@@ -109,7 +108,7 @@ pub async fn invoke_plugin(
         turns: vec![Turn::user(resolved.prompt.clone())],
     };
 
-    match run_streaming(Arc::clone(&session), req, resolved.provider.clone(), thread_id).await {
+    match run_streaming(Arc::clone(&session), req, resolved.provider, thread_id).await {
         Ok(response) => {
             let thread = LLMThread {
                 id: thread_id,
@@ -118,7 +117,7 @@ pub async fn invoke_plugin(
                 anchor: anchor_val,
                 selection: selection_val,
                 turns: vec![Turn::user(resolved.prompt), Turn::assistant(response)],
-                provider: resolved.provider,
+                provider: resolved.provider.as_str().to_string(),
                 model: resolved.model,
             };
             session.apply(Mutation::AddThread(thread));
@@ -147,7 +146,7 @@ pub async fn rerun_plugin(state: State<'_, App>, thread_id: String) -> Result<()
         .with_session(|s| s.threads.iter().find(|t| t.id == tid).cloned())
         .ok_or_else(|| format!("Thread not found: {thread_id}"))?;
 
-    let (prompt, model, provider_name) = state.plugins.resolve_rerun(&thread);
+    let (prompt, model, provider) = state.plugins.resolve_rerun(&thread);
 
     // Emit thread-started so the frontend resets the streaming state.
     session.emit_raw(&SessionEvent::ThreadStarted { thread: ThreadDto::from(&thread) });
@@ -158,7 +157,7 @@ pub async fn rerun_plugin(state: State<'_, App>, thread_id: String) -> Result<()
     turns.push(Turn::user(&prompt));
     let req = CompletionRequest { model, turns };
 
-    match run_streaming(Arc::clone(&session), req, provider_name, tid).await {
+    match run_streaming(Arc::clone(&session), req, provider, tid).await {
         Ok(response) => {
             session.apply(Mutation::AppendTurns {
                 thread_id: tid,

@@ -6,7 +6,7 @@ pub mod config;
 pub mod provider;
 
 pub use config::{load_plugins, plugins_file_path, save_plugins, PluginConfig, PluginsFile};
-pub use provider::{CompletionRequest, LLMProvider};
+pub use provider::{CompletionRequest, LLMProvider, ProviderKind};
 
 /// Expand a plugin prompt template, substituting `{{selection}}` and/or
 /// `{{prompt}}`. Either placeholder is left verbatim if no value is supplied.
@@ -15,25 +15,6 @@ pub fn expand_template(template: &str, selection_text: &str, prompt: Option<&str
     match prompt {
         Some(p) => out.replace("{{prompt}}", p),
         None => out,
-    }
-}
-
-use anthropic::AnthropicProvider;
-use gemini::GeminiProvider;
-use ollama::OllamaProvider;
-use openai::OpenAIProvider;
-
-pub struct ProviderFactory;
-
-impl ProviderFactory {
-    pub fn get(provider: &str) -> anyhow::Result<Box<dyn LLMProvider>> {
-        match provider {
-            "anthropic" => Ok(Box::new(AnthropicProvider)),
-            "gemini" => Ok(Box::new(GeminiProvider)),
-            "openai" => Ok(Box::new(OpenAIProvider)),
-            "ollama" => Ok(Box::new(OllamaProvider::from_config())),
-            other => Err(anyhow::anyhow!("Unknown provider: {other}")),
-        }
     }
 }
 

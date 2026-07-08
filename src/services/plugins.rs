@@ -7,7 +7,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::plugins::{self, PluginConfig};
+use std::str::FromStr;
+
+use crate::plugins::{self, PluginConfig, ProviderKind};
 use crate::session::LLMThread;
 
 use super::SettingsService;
@@ -18,7 +20,7 @@ fn custom_builtin() -> PluginConfig {
     PluginConfig {
         id: CUSTOM_PLUGIN_ID.to_string(),
         name: "Custom".to_string(),
-        provider: "anthropic".to_string(),
+        provider: ProviderKind::Anthropic,
         model: "claude-sonnet-4-6".to_string(),
         template: "{{prompt}}".to_string(),
     }
@@ -28,7 +30,7 @@ fn custom_builtin() -> PluginConfig {
 pub struct Resolved {
     pub prompt: String,
     pub model: String,
-    pub provider: String,
+    pub provider: ProviderKind,
     pub plugin_name: String,
 }
 
@@ -129,20 +131,24 @@ impl PluginService {
         Ok(Resolved {
             prompt,
             model: plugin.model.clone(),
-            provider: plugin.provider.clone(),
+            provider: plugin.provider,
             plugin_name: plugin.name.clone(),
         })
     }
 
     /// Resolve a rerun of an existing thread: the provider follows the current
-    /// plugin config if it still exists, else the thread's recorded provider.
-    pub fn resolve_rerun(&self, thread: &LLMThread) -> (String, String, String) {
+    /// plugin config if it still exists, else the thread's recorded provider
+    /// snapshot (parsed back from its `String`). Falls back to Anthropic if the
+    /// recorded string is not a recognized provider.
+    pub fn resolve_rerun(&self, thread: &LLMThread) -> (String, String, ProviderKind) {
         let cache = self.cache.lock().unwrap();
         let provider = cache
             .iter()
             .find(|p| p.id == thread.plugin_id)
-            .map(|p| p.provider.clone())
-            .unwrap_or_else(|| thread.provider.clone());
+            .map(|p| p.provider)
+            .unwrap_or_else(|| {
+                ProviderKind::from_str(&thread.provider).unwrap_or(ProviderKind::Anthropic)
+            });
         (thread.prompt().to_string(), thread.model.clone(), provider)
     }
 }

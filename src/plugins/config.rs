@@ -2,11 +2,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::ProviderKind;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginConfig {
     pub id: String,
     pub name: String,
-    pub provider: String,
+    pub provider: ProviderKind,
     pub model: String,
     /// Prompt template. May contain `{{selection}}` and/or `{{prompt}}`.
     pub template: String,
