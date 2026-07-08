@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { useSettings } from '../hooks/useSettings'
 import './Settings.css'
 
 import ModelsSection from '../components/settings/ModelsSection'
@@ -24,31 +25,12 @@ interface RunningApp {
   name: string
 }
 
-interface SettingsData {
-  selected_apps: string[]
-  confirmed_model: string
-  preview_model: string
-  allow_preview: boolean
-  onboarding_complete: boolean
-  custom_models: unknown[]
-  plugin_render: string
-  auto_export: boolean
-  default_plugin_id: string | null
-  allow_editing: boolean
-  transcript_variant: string
-  disabled_plugins: string[]
-  use_keychain: boolean
-}
-
 interface Props {
   onToast: (msg: string) => void
-  transcriptVariant: 'toolbar' | 'minimal'
-  onSetVariant: (v: 'toolbar' | 'minimal') => void
-  allowEditing: boolean
-  onSetAllowEditing: (v: boolean) => void
 }
 
-export default function Settings({ onToast, transcriptVariant, onSetVariant, allowEditing, onSetAllowEditing }: Props) {
+export default function Settings({ onToast }: Props) {
+  const { settings, refresh } = useSettings()
   const [expanded, setExpanded] = useState({
     transcriptionService: true,
     capture: true,
@@ -58,7 +40,6 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     ai: true,
     plugins: true,
   })
-  const [settings, setSettings] = useState<SettingsData | null>(null)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
   const [runningApps, setRunningApps] = useState<RunningApp[]>([])
   const [search, setSearch] = useState('')
@@ -69,7 +50,6 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
 
   useEffect(() => {
-    invoke<SettingsData>('get_settings').then(setSettings)
     invoke<ModelStateEntry[]>('get_model_states').then(setModelStates)
     invoke<RunningApp[]>('list_running_apps').then(setRunningApps)
     invoke<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
@@ -125,7 +105,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     try {
       const updated = { ...settings, allow_preview: !settings.allow_preview }
       await invoke('save_settings', { newSettings: updated })
-      setSettings(updated)
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -161,7 +141,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     if (!settings) return
     try {
       await invoke('swap_engine', { modelId })
-      setSettings({ ...settings, confirmed_model: modelId })
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -171,7 +151,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     if (!settings) return
     try {
       await invoke('swap_preview_engine', { modelId })
-      setSettings({ ...settings, preview_model: modelId })
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -190,8 +170,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
         params: params || null,
         sizeHint: sizeHint || null,
       })
-      const updated = await invoke<SettingsData>('get_settings')
-      setSettings(updated)
+      await refresh()
       setModelStates(await invoke<ModelStateEntry[]>('get_model_states'))
     } catch (e) {
       onToast(String(e))
@@ -202,7 +181,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
   async function handleRemoveCustom(modelId: string) {
     try {
       await invoke('remove_custom_whisper', { modelId })
-      setSettings(await invoke<SettingsData>('get_settings'))
+      await refresh()
       setModelStates(await invoke<ModelStateEntry[]>('get_model_states'))
       onToast('Custom model removed.')
     } catch (e) {
@@ -218,7 +197,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     const updated = { ...settings, selected_apps: selected }
     try {
       await invoke('save_settings', { newSettings: updated })
-      setSettings(updated)
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -240,8 +219,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     try {
       const updated = { ...settings, plugin_render: value }
       await invoke('save_settings', { newSettings: updated })
-      setSettings(updated)
-      window.dispatchEvent(new CustomEvent('plugin-render-change', { detail: value }))
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -256,7 +234,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     const updated = { ...settings, disabled_plugins: next }
     try {
       await invoke('save_settings', { newSettings: updated })
-      setSettings(updated)
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -267,7 +245,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     try {
       const updated = { ...settings, default_plugin_id: pluginId }
       await invoke('save_settings', { newSettings: updated })
-      setSettings(updated)
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -286,7 +264,7 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
     const enable = !settings.use_keychain
     try {
       await invoke('toggle_keychain_storage', { enable })
-      setSettings({ ...settings, use_keychain: enable })
+      await refresh()
     } catch (e) {
       onToast(String(e))
     }
@@ -416,14 +394,12 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
           </div>
           {expanded.appearance && (
             <DisplaySection
-              settings={settings as never}
-              transcriptVariant={transcriptVariant}
-              allowEditing={allowEditing}
+              settings={settings}
+              transcriptVariant={settings?.transcript_variant ?? 'toolbar'}
+              allowEditing={settings?.allow_editing ?? false}
               pluginRender={settings?.plugin_render ?? 'inline'}
-              onSetVariant={onSetVariant}
-              onSetAllowEditing={onSetAllowEditing}
               onSetPluginRender={handleSetPluginRender}
-              onSettingsChange={s => setSettings(s as unknown as SettingsData)}
+              onSettingsChange={() => { void refresh() }}
             />
           )}
         </section>
@@ -437,8 +413,8 @@ export default function Settings({ onToast, transcriptVariant, onSetVariant, all
           </div>
           {expanded.storage && (
             <StorageSection
-              settings={settings as never}
-              onSettingsChange={s => setSettings(s as unknown as SettingsData)}
+              settings={settings}
+              onSettingsChange={() => { void refresh() }}
               onToast={onToast}
             />
           )}

@@ -99,7 +99,7 @@ impl ModelService {
 
         let is_ready = |id: &ModelId| states.get(id).map(|s| s.is_ready()).unwrap_or(false);
 
-        if is_ready(&current.preview_model) {
+        if current.allow_preview && is_ready(&current.preview_model) {
             if let Some(spec) = registry.iter().find(|s| s.id == current.preview_model) {
                 spawn_engine_load("preview-loader", spec.clone(), Arc::clone(&preview_engine));
             }
@@ -208,6 +208,34 @@ impl ModelService {
             *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
         }
         Ok(())
+    }
+
+    /// React to the `allow_preview` setting changing. When disabled, unload the
+    /// preview engine to free memory; when enabled, load the current preview
+    /// model into the slot if it is downloaded. Reuses the same load path as
+    /// startup and `swap_preview` (`spawn_engine_load` → `crate::engine::load`),
+    /// so it is engine-family agnostic.
+    pub fn set_allow_preview(&self, enabled: bool) {
+        if !enabled {
+            *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
+            log::info!("Preview disabled — preview engine unloaded");
+            return;
+        }
+
+        let current = self.settings.get();
+        let ready = self
+            .states
+            .lock()
+            .unwrap()
+            .get(&current.preview_model)
+            .map(|s| s.is_ready())
+            .unwrap_or(false);
+        if !ready {
+            return;
+        }
+        if let Some(spec) = models::spec_for(&current, &current.preview_model) {
+            spawn_engine_load("preview-loader", spec, Arc::clone(&self.preview_engine));
+        }
     }
 
     /// Make `model_id` the preview model, persist it, and load it into the

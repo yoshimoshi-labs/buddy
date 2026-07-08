@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSettings } from './contexts/SettingsContext'
 import './styles/tokens.css'
 import TitleBar from './components/TitleBar'
 import Toast from './components/Toast'
@@ -19,32 +19,30 @@ const STATUS_TEXT: Record<RecordingPhase, string> = {
 }
 
 export default function App() {
+  const { settings } = useSettings()
   const [screen, setScreen] = useState<Screen | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingMode, setOnboardingMode] = useState<'setup' | 'status'>('setup')
   const [dark, setDark] = useState(false)
-  const [transcriptVariant, setTranscriptVariant] = useState<'toolbar' | 'minimal'>('toolbar')
-  const [allowEditing, setAllowEditing] = useState(false)
   const [recordingPhase, setRecordingPhase] = useState<RecordingPhase>('idle')
   const [toast, setToast] = useState<string | null>(null)
   const [wordCount, setWordCount] = useState(0)
+  const onboardingDecided = useRef(false)
+
+  // Reveal the app immediately; onboarding is decided once settings arrive.
+  useEffect(() => { setScreen('transcript') }, [])
 
   useEffect(() => {
-    invoke<{ onboarding_complete: boolean; allow_editing: boolean; transcript_variant: string }>('get_settings')
-      .then(s => {
-        setScreen('transcript')
-        setAllowEditing(s.allow_editing ?? false)
-        setTranscriptVariant((s.transcript_variant as 'toolbar' | 'minimal') ?? 'toolbar')
-        if (!s.onboarding_complete) {
-          setOnboardingMode('setup')
-          setShowOnboarding(true)
-        } else if (localStorage.getItem('hide_onboarding_modal') !== 'true') {
-          setOnboardingMode('status')
-          setShowOnboarding(true)
-        }
-      })
-      .catch(() => setScreen('transcript'))
-  }, [])
+    if (settings === null || onboardingDecided.current) return
+    onboardingDecided.current = true
+    if (!settings.onboarding_complete) {
+      setOnboardingMode('setup')
+      setShowOnboarding(true)
+    } else if (localStorage.getItem('hide_onboarding_modal') !== 'true') {
+      setOnboardingMode('status')
+      setShowOnboarding(true)
+    }
+  }, [settings])
 
   // Apply dark theme to document root so tokens.css vars cascade everywhere
   useEffect(() => {
@@ -74,10 +72,10 @@ export default function App() {
 
       <div className="app-content">
         <div style={{ display: screen === 'transcript' ? 'contents' : 'none' }}>
-          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} onWordCountChange={setWordCount} variant={transcriptVariant} allowEditing={allowEditing} />
+          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} onWordCountChange={setWordCount} />
         </div>
         <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
-          <Settings onToast={showToast} transcriptVariant={transcriptVariant} onSetVariant={setTranscriptVariant} allowEditing={allowEditing} onSetAllowEditing={setAllowEditing} />
+          <Settings onToast={showToast} />
         </div>
         {screen === 'sessions' && (
           <Sessions onToast={showToast} onRestore={() => setScreen('transcript')} />

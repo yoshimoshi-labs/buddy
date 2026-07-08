@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { useSettings } from '../hooks/useSettings'
 import './Onboarding.css'
 
 interface ModelUiState {
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export default function Onboarding({ mode, onComplete, onToast }: Props) {
+  const { settings, refresh } = useSettings()
   const [step, setStep] = useState(0)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
   const [perms, setPerms] = useState<PermissionStatus>({ microphone: false, screen_recording: false })
@@ -95,9 +97,9 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
 
   async function handleComplete(hideModal?: boolean) {
     try {
-      if (mode === 'setup') {
-        const current = await invoke<Record<string, unknown>>('get_settings')
-        await invoke('save_settings', { newSettings: { ...current, onboarding_complete: true } })
+      if (mode === 'setup' && settings) {
+        await invoke('save_settings', { newSettings: { ...settings, onboarding_complete: true } })
+        await refresh()
       }
       if (hideModal) localStorage.setItem('hide_onboarding_modal', 'true')
     } catch (e) {

@@ -9,8 +9,8 @@ use buddy::session::Format;
 #[tauri::command]
 pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
     let (preview, confirmed) = state.models.engines();
-    let apps = state.settings.get().selected_apps;
-    state.recording.start(preview, confirmed, apps)
+    let settings = state.settings.get();
+    state.recording.start(preview, confirmed, settings.selected_apps, settings.allow_preview)
 }
 
 #[tauri::command]

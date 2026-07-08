@@ -1,20 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
-
-interface SettingsData {
-  transcript_variant: string
-  allow_editing: boolean
-  [key: string]: unknown
-}
+import type { SettingsData } from '../../contexts/SettingsContext'
 
 interface Props {
   settings: SettingsData | null
   transcriptVariant: 'toolbar' | 'minimal'
   allowEditing: boolean
   pluginRender: string
-  onSetVariant: (v: 'toolbar' | 'minimal') => void
-  onSetAllowEditing: (v: boolean) => void
   onSetPluginRender: (v: string) => void
-  onSettingsChange: (s: SettingsData) => void
+  onSettingsChange: () => void
 }
 
 export default function DisplaySection({
@@ -22,8 +15,6 @@ export default function DisplaySection({
   transcriptVariant,
   allowEditing,
   pluginRender,
-  onSetVariant,
-  onSetAllowEditing,
   onSetPluginRender,
   onSettingsChange,
 }: Props) {
@@ -37,11 +28,10 @@ export default function DisplaySection({
           value={transcriptVariant}
           onChange={async e => {
             const v = e.target.value as 'toolbar' | 'minimal'
-            onSetVariant(v)
             if (settings) {
               const updated = { ...settings, transcript_variant: v }
               await invoke('save_settings', { newSettings: updated }).catch(() => {})
-              onSettingsChange(updated as SettingsData)
+              onSettingsChange()
             }
           }}
         >
@@ -61,11 +51,10 @@ export default function DisplaySection({
           aria-checked={allowEditing}
           onClick={async () => {
             const next = !allowEditing
-            onSetAllowEditing(next)
             if (settings) {
               const updated = { ...settings, allow_editing: next }
               await invoke('save_settings', { newSettings: updated }).catch(() => {})
-              onSettingsChange(updated as SettingsData)
+              onSettingsChange()
             }
           }}
         />

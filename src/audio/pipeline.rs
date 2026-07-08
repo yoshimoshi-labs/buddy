@@ -84,6 +84,7 @@ impl AudioPipeline {
         preview_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         confirmed_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         selected_apps: Vec<String>,
+        allow_preview: bool,
     ) -> anyhow::Result<(Self, mpsc::Receiver<SystemAudioStatus>)> {
         use super::segmenter::UtteranceSegmenter;
         use super::AudioSource;
@@ -200,10 +201,14 @@ impl AudioPipeline {
                         let _ = confirmed_tx.send(chunk);
                     }
 
-                    for chunk in to_preview {
-                        let entry =
-                            transcribe_chunk(chunk, &preview_engine, EntryState::Provisional);
-                        let _ = transcript_tx.send(entry);
+                    // When preview is disabled we still route confirmed chunks above,
+                    // but drop provisional previews without transcribing them.
+                    if allow_preview {
+                        for chunk in to_preview {
+                            let entry =
+                                transcribe_chunk(chunk, &preview_engine, EntryState::Provisional);
+                            let _ = transcript_tx.send(entry);
+                        }
                     }
                 }
             })?;

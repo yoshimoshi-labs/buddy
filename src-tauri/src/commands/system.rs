@@ -36,7 +36,13 @@ pub fn save_settings(state: State<'_, App>, new_settings: Settings) -> Result<()
             }
         }
     }
-    state.settings.set(s)
+    let previous_allow_preview = state.settings.get().allow_preview;
+    let new_allow_preview = s.allow_preview;
+    state.settings.set(s)?;
+    if previous_allow_preview != new_allow_preview {
+        state.models.set_allow_preview(new_allow_preview);
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

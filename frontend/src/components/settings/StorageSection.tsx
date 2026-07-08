@@ -1,15 +1,11 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-
-interface SettingsData {
-  auto_export: boolean
-  [key: string]: unknown
-}
+import type { SettingsData } from '../../contexts/SettingsContext'
 
 interface Props {
   settings: SettingsData | null
-  onSettingsChange: (s: SettingsData) => void
+  onSettingsChange: () => void
   onToast: (msg: string) => void
 }
 
@@ -41,7 +37,7 @@ export default function StorageSection({ settings, onSettingsChange, onToast }: 
     try {
       const updated = { ...settings, auto_export: !settings.auto_export }
       await invoke('save_settings', { newSettings: updated })
-      onSettingsChange(updated as SettingsData)
+      onSettingsChange()
     } catch (e) {
       onToast(String(e))
     }

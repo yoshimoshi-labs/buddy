@@ -6,14 +6,13 @@ import LLMThreadCard from '../components/LLMThreadCard'
 import ResponseSidePanel from '../components/ResponseSidePanel'
 import { useSession, type InvokeArgs } from '../hooks/useSession'
 import { usePluginConfig } from '../hooks/usePluginConfig'
+import { useSettings } from '../hooks/useSettings'
 import type { RecordingPhase } from '../session/types'
 
 interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
   onWordCountChange?: (n: number) => void
-  variant?: 'toolbar' | 'minimal'
-  allowEditing?: boolean
 }
 
 /** An index selection over `items`, plus the joined text. */
@@ -23,7 +22,10 @@ interface Selection {
   text: string
 }
 
-export default function Transcript({ onToast, onPhaseChange, onWordCountChange, variant = 'toolbar', allowEditing = false }: Props) {
+export default function Transcript({ onToast, onPhaseChange, onWordCountChange }: Props) {
+  const { settings } = useSettings()
+  const variant = settings?.transcript_variant ?? 'toolbar'
+  const allowEditing = settings?.allow_editing ?? false
   const {
     items,
     entries,
