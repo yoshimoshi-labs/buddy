@@ -1,23 +1,11 @@
-import { invoke } from '@tauri-apps/api/core'
-import type { SettingsData } from '../../contexts/SettingsContext'
+import { useSettings } from '../../hooks/useSettings'
 
-interface Props {
-  settings: SettingsData | null
-  transcriptVariant: 'toolbar' | 'minimal'
-  allowEditing: boolean
-  pluginRender: string
-  onSetPluginRender: (v: string) => void
-  onSettingsChange: () => void
-}
+export default function DisplaySection() {
+  const { settings, update } = useSettings()
+  const transcriptVariant = settings?.transcript_variant ?? 'toolbar'
+  const allowEditing = settings?.allow_editing ?? false
+  const pluginRender = settings?.plugin_render ?? 'inline'
 
-export default function DisplaySection({
-  settings,
-  transcriptVariant,
-  allowEditing,
-  pluginRender,
-  onSetPluginRender,
-  onSettingsChange,
-}: Props) {
   return (
     <>
       <div className="settings-card storage-row">
@@ -26,13 +14,8 @@ export default function DisplaySection({
         <select
           className="storage-select"
           value={transcriptVariant}
-          onChange={async e => {
-            const v = e.target.value as 'toolbar' | 'minimal'
-            if (settings) {
-              const updated = { ...settings, transcript_variant: v }
-              await invoke('save_settings', { newSettings: updated }).catch(() => {})
-              onSettingsChange()
-            }
+          onChange={e => {
+            void update({ transcript_variant: e.target.value as 'toolbar' | 'minimal' })
           }}
         >
           <option value="toolbar">Toolbar</option>
@@ -49,14 +32,7 @@ export default function DisplaySection({
           className={`toggle-switch${allowEditing ? ' toggle-switch--on' : ''}`}
           role="switch"
           aria-checked={allowEditing}
-          onClick={async () => {
-            const next = !allowEditing
-            if (settings) {
-              const updated = { ...settings, allow_editing: next }
-              await invoke('save_settings', { newSettings: updated }).catch(() => {})
-              onSettingsChange()
-            }
-          }}
+          onClick={() => { void update({ allow_editing: !allowEditing }) }}
         />
       </div>
       <div className="settings-card storage-row" style={{ marginTop: 1 }}>
@@ -68,13 +44,13 @@ export default function DisplaySection({
         <div className="ai-segment">
           <button
             className={`ai-segment-btn${pluginRender === 'inline' ? ' active' : ''}`}
-            onClick={() => onSetPluginRender('inline')}
+            onClick={() => { void update({ plugin_render: 'inline' }) }}
           >
             Inline
           </button>
           <button
             className={`ai-segment-btn${pluginRender === 'panel' ? ' active' : ''}`}
-            onClick={() => onSetPluginRender('panel')}
+            onClick={() => { void update({ plugin_render: 'panel' }) }}
           >
             Side panel
           </button>

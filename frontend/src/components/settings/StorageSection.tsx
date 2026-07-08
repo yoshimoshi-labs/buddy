@@ -1,15 +1,13 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import type { SettingsData } from '../../contexts/SettingsContext'
+import { useSettings } from '../../hooks/useSettings'
 
 interface Props {
-  settings: SettingsData | null
-  onSettingsChange: () => void
   onToast: (msg: string) => void
 }
 
-export default function StorageSection({ settings, onSettingsChange, onToast }: Props) {
+export default function StorageSection({ onToast }: Props) {
+  const { settings, update } = useSettings()
   const [storageChoice, setStorageChoice] = useState<'documents' | 'icloud' | 'custom'>('documents')
   const [customFolder, setCustomFolder] = useState<string | null>(null)
 
@@ -33,11 +31,8 @@ export default function StorageSection({ settings, onSettingsChange, onToast }: 
   }
 
   async function handleToggleAutoExport() {
-    if (!settings) return
     try {
-      const updated = { ...settings, auto_export: !settings.auto_export }
-      await invoke('save_settings', { newSettings: updated })
-      onSettingsChange()
+      await update({ auto_export: !settings?.auto_export })
     } catch (e) {
       onToast(String(e))
     }

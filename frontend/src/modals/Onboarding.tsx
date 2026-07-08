@@ -34,7 +34,7 @@ interface Props {
 }
 
 export default function Onboarding({ mode, onComplete, onToast }: Props) {
-  const { settings, refresh } = useSettings()
+  const { update } = useSettings()
   const [step, setStep] = useState(0)
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
   const [perms, setPerms] = useState<PermissionStatus>({ microphone: false, screen_recording: false })
@@ -97,9 +97,8 @@ export default function Onboarding({ mode, onComplete, onToast }: Props) {
 
   async function handleComplete(hideModal?: boolean) {
     try {
-      if (mode === 'setup' && settings) {
-        await invoke('save_settings', { newSettings: { ...settings, onboarding_complete: true } })
-        await refresh()
+      if (mode === 'setup') {
+        await update({ onboarding_complete: true })
       }
       if (hideModal) localStorage.setItem('hide_onboarding_modal', 'true')
     } catch (e) {

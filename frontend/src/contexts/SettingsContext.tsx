@@ -20,6 +20,7 @@ export interface SettingsData {
 interface SettingsContextValue {
   settings: SettingsData | null
   refresh: () => Promise<void>
+  update: (patch: Partial<SettingsData>) => Promise<void>
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null)
@@ -28,14 +29,24 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<SettingsData | null>(null)
 
   const refresh = useCallback(async () => {
-    const s = await invoke<SettingsData>('get_settings')
-    setSettings(s)
+    setSettings(await invoke<SettingsData>('get_settings'))
   }, [])
+
+  const update = useCallback(async (patch: Partial<SettingsData>) => {
+    setSettings(prev => {
+      if (!prev) return prev
+      const next = { ...prev, ...patch }
+      void invoke('save_settings', { newSettings: next })
+        .then(refresh)
+        .catch(() => refresh())
+      return next
+    })
+  }, [refresh])
 
   useEffect(() => { refresh() }, [refresh])
 
   return (
-    <SettingsContext.Provider value={{ settings, refresh }}>
+    <SettingsContext.Provider value={{ settings, refresh, update }}>
       {children}
     </SettingsContext.Provider>
   )

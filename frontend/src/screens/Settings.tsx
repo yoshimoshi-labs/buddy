@@ -30,7 +30,7 @@ interface Props {
 }
 
 export default function Settings({ onToast }: Props) {
-  const { settings, refresh } = useSettings()
+  const { settings, refresh, update } = useSettings()
   const [expanded, setExpanded] = useState({
     transcriptionService: true,
     capture: true,
@@ -103,9 +103,7 @@ export default function Settings({ onToast }: Props) {
   async function handleToggleAllowPreview() {
     if (!settings) return
     try {
-      const updated = { ...settings, allow_preview: !settings.allow_preview }
-      await invoke('save_settings', { newSettings: updated })
-      await refresh()
+      await update({ allow_preview: !settings.allow_preview })
     } catch (e) {
       onToast(String(e))
     }
@@ -194,10 +192,8 @@ export default function Settings({ onToast }: Props) {
     const selected = settings.selected_apps.includes(bundleId)
       ? settings.selected_apps.filter(id => id !== bundleId)
       : [...settings.selected_apps, bundleId]
-    const updated = { ...settings, selected_apps: selected }
     try {
-      await invoke('save_settings', { newSettings: updated })
-      await refresh()
+      await update({ selected_apps: selected })
     } catch (e) {
       onToast(String(e))
     }
@@ -214,38 +210,22 @@ export default function Settings({ onToast }: Props) {
     }
   }
 
-  async function handleSetPluginRender(value: string) {
-    if (!settings) return
-    try {
-      const updated = { ...settings, plugin_render: value }
-      await invoke('save_settings', { newSettings: updated })
-      await refresh()
-    } catch (e) {
-      onToast(String(e))
-    }
-  }
-
   async function handleTogglePlugin(pluginId: string) {
     if (!settings) return
     const disabled = settings.disabled_plugins ?? []
     const next = disabled.includes(pluginId)
       ? disabled.filter(id => id !== pluginId)
       : [...disabled, pluginId]
-    const updated = { ...settings, disabled_plugins: next }
     try {
-      await invoke('save_settings', { newSettings: updated })
-      await refresh()
+      await update({ disabled_plugins: next })
     } catch (e) {
       onToast(String(e))
     }
   }
 
   async function handleSetDefaultPlugin(pluginId: string | null) {
-    if (!settings) return
     try {
-      const updated = { ...settings, default_plugin_id: pluginId }
-      await invoke('save_settings', { newSettings: updated })
-      await refresh()
+      await update({ default_plugin_id: pluginId })
     } catch (e) {
       onToast(String(e))
     }
@@ -393,14 +373,7 @@ export default function Settings({ onToast }: Props) {
             <span className={`settings-chevron${expanded.appearance ? ' open' : ''}`}>▶</span>
           </div>
           {expanded.appearance && (
-            <DisplaySection
-              settings={settings}
-              transcriptVariant={settings?.transcript_variant ?? 'toolbar'}
-              allowEditing={settings?.allow_editing ?? false}
-              pluginRender={settings?.plugin_render ?? 'inline'}
-              onSetPluginRender={handleSetPluginRender}
-              onSettingsChange={() => { void refresh() }}
-            />
+            <DisplaySection />
           )}
         </section>
 
@@ -412,11 +385,7 @@ export default function Settings({ onToast }: Props) {
             <span className={`settings-chevron${expanded.storage ? ' open' : ''}`}>▶</span>
           </div>
           {expanded.storage && (
-            <StorageSection
-              settings={settings}
-              onSettingsChange={() => { void refresh() }}
-              onToast={onToast}
-            />
+            <StorageSection onToast={onToast} />
           )}
         </section>
 
