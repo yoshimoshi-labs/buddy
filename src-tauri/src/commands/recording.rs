@@ -3,6 +3,7 @@
 
 use tauri::State;
 
+use buddy::audio::pipeline::PipelineConfig;
 use buddy::services::App;
 use buddy::session::Format;
 
@@ -10,7 +11,13 @@ use buddy::session::Format;
 pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
     let (preview, confirmed) = state.models.engines();
     let settings = state.settings.get();
-    state.recording.start(preview, confirmed, settings.selected_apps, settings.allow_preview)
+    let config = PipelineConfig {
+        speech_threshold: settings.speech_threshold,
+        silence_endpoint_ms: settings.silence_endpoint_ms,
+        no_speech_thold: settings.no_speech_thold,
+        language: settings.transcription_language.clone(),
+    };
+    state.recording.start(preview, confirmed, settings.selected_apps, settings.allow_preview, config)
 }
 
 #[tauri::command]

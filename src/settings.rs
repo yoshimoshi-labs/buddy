@@ -90,6 +90,14 @@ pub struct Settings {
     pub mic_label: String,
     #[serde(default = "default_system_label")]
     pub system_label: String,
+    #[serde(default = "default_speech_threshold")]
+    pub speech_threshold: f32,
+    #[serde(default = "default_silence_endpoint_ms")]
+    pub silence_endpoint_ms: u32,
+    #[serde(default = "default_no_speech_thold")]
+    pub no_speech_thold: f32,
+    #[serde(default = "default_transcription_language")]
+    pub transcription_language: String,
 }
 
 fn default_plugin_render() -> String {
@@ -103,6 +111,11 @@ fn default_mic_label() -> String {
 fn default_system_label() -> String {
     "SYSTEM".to_string()
 }
+
+fn default_speech_threshold() -> f32 { 0.5 }
+fn default_silence_endpoint_ms() -> u32 { 500 }
+fn default_no_speech_thold() -> f32 { 0.6 }
+fn default_transcription_language() -> String { "en".to_string() }
 
 fn default_transcript_variant() -> String {
     "toolbar".to_string()
@@ -133,6 +146,10 @@ impl Default for Settings {
             use_keychain: false,
             mic_label: default_mic_label(),
             system_label: default_system_label(),
+            speech_threshold: default_speech_threshold(),
+            silence_endpoint_ms: default_silence_endpoint_ms(),
+            no_speech_thold: default_no_speech_thold(),
+            transcription_language: default_transcription_language(),
         }
     }
 }

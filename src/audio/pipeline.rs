@@ -8,6 +8,13 @@ use super::mic::{create_ring_buffer, MicCapture};
 use super::supervisor::{RealHelperSpawner, Supervisor, SystemAudioStatus};
 use crate::transcript::TranscriptEntry;
 
+pub struct PipelineConfig {
+    pub speech_threshold: f32,
+    pub silence_endpoint_ms: u32,
+    pub no_speech_thold: f32,
+    pub language: String,
+}
+
 pub struct AudioPipeline {
     _mic: MicCapture,
     supervisor: Option<Supervisor>,
@@ -85,10 +92,20 @@ impl AudioPipeline {
         confirmed_engine: std::sync::Arc<std::sync::Mutex<Box<dyn crate::engine::TranscriptionEngine>>>,
         selected_apps: Vec<String>,
         allow_preview: bool,
+        config: PipelineConfig,
     ) -> anyhow::Result<(Self, mpsc::Receiver<SystemAudioStatus>)> {
         use super::segmenter::UtteranceSegmenter;
         use super::AudioSource;
         use crate::transcript::EntryState;
+
+        // Apply per-recording config to both engines (language, no_speech_thold, etc.).
+        {
+            preview_engine.lock().unwrap().apply_pipeline_config(&config.language, config.no_speech_thold);
+            confirmed_engine.lock().unwrap().apply_pipeline_config(&config.language, config.no_speech_thold);
+        }
+
+        let speech_threshold = config.speech_threshold;
+        let silence_endpoint_ms = config.silence_endpoint_ms;
 
         // --- Mic path ---
         let (producer, mut consumer) = create_ring_buffer();
@@ -112,6 +129,8 @@ impl AudioPipeline {
                     move |frame: &[f32]| vad.predict(frame.iter().copied()),
                     chunk_tx_mic,
                     AudioSource::Mic,
+                    speech_threshold,
+                    silence_endpoint_ms,
                 );
 
                 let mut frame_buf = vec![0f32; 512];
@@ -145,10 +164,10 @@ impl AudioPipeline {
         // --- System audio path (with supervisor for resilience) ---
         let (status_tx, status_rx) = mpsc::channel::<SystemAudioStatus>();
         let supervisor = if !selected_apps.is_empty() {
-            match spawn_initial_system_helper(chunk_tx.clone(), &selected_apps) {
+            match spawn_initial_system_helper(chunk_tx.clone(), &selected_apps, speech_threshold, silence_endpoint_ms) {
                 Ok(initial) => {
                     let _ = status_tx.send(SystemAudioStatus::Running);
-                    let spawner = RealHelperSpawner { apps: selected_apps };
+                    let spawner = RealHelperSpawner { apps: selected_apps, speech_threshold, silence_endpoint_ms };
                     Some(Supervisor::start(initial, spawner, status_tx, chunk_tx.clone()))
                 }
                 Err(e) => {
@@ -246,9 +265,11 @@ impl AudioPipeline {
 fn spawn_initial_system_helper(
     chunk_tx: mpsc::Sender<super::UtteranceChunk>,
     apps: &[String],
+    speech_threshold: f32,
+    silence_endpoint_ms: u32,
 ) -> anyhow::Result<super::supervisor::SpawnedHelper> {
     use super::supervisor::HelperSpawner;
-    RealHelperSpawner { apps: apps.to_vec() }.spawn(chunk_tx)
+    RealHelperSpawner { apps: apps.to_vec(), speech_threshold, silence_endpoint_ms }.spawn(chunk_tx)
 }
 
 #[cfg(test)]

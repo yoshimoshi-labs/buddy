@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Bot } from 'lucide-react'
 import type { PluginConfig } from '../plugins/types'
 import './FloatingActionBar.css'
 
@@ -72,7 +73,7 @@ export default function FloatingActionBar({ plugins, onRunPlugin, onRunCustom, o
           <span className="fab-sep" />
         </>
       )}
-      <span className="fab-label">Ask an LLM</span>
+      <Bot className="fab-label" size={14} />
       <span className="fab-sep" />
       {plugins.map((plugin, i) => (
         <button

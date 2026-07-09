@@ -35,10 +35,9 @@
 }
 
 .fab-label {
-  font-size: 12px;
-  font-weight: 600;
   color: var(--accent);
-  letter-spacing: -0.1px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .fab-sep {

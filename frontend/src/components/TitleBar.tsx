@@ -13,7 +13,7 @@ interface Props {
 
 export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoSettings, onGoTranscript, onGoSessions }: Props) {
   return (
-    <div className="titlebar">
+    <div className="titlebar" data-tauri-drag-region>
       {/* Traffic light spacer — Tauri Overlay renders native buttons here */}
       <div className="titlebar-traffic-spacer" />
 

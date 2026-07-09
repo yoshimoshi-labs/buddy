@@ -109,6 +109,8 @@ pub fn start_system_segmenter(
     mut consumer: SystemConsumer,
     chunk_tx: std::sync::mpsc::Sender<UtteranceChunk>,
     stop_rx: std::sync::mpsc::Receiver<()>,
+    speech_threshold: f32,
+    silence_endpoint_ms: u32,
 ) -> anyhow::Result<thread::JoinHandle<()>> {
     let handle = thread::Builder::new()
         .name("system-segmenter".into())
@@ -123,6 +125,8 @@ pub fn start_system_segmenter(
                 move |frame: &[f32]| vad.predict(frame.iter().copied()),
                 chunk_tx,
                 AudioSource::System,
+                speech_threshold,
+                silence_endpoint_ms,
             );
 
             let mut frame_buf = vec![0f32; 512];

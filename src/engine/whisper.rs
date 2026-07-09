@@ -6,6 +6,8 @@ use super::TranscriptionEngine;
 pub struct WhisperEngine {
     ctx: WhisperContext,
     model_label: String,
+    language: String,
+    no_speech_thold: f32,
 }
 
 impl WhisperEngine {
@@ -18,16 +20,25 @@ impl WhisperEngine {
         Ok(Self {
             ctx,
             model_label: model_label.into(),
+            language: "en".to_string(),
+            no_speech_thold: 0.6,
         })
     }
 }
 
 impl TranscriptionEngine for WhisperEngine {
+    fn apply_pipeline_config(&mut self, language: &str, no_speech_thold: f32) {
+        self.language = language.to_string();
+        self.no_speech_thold = no_speech_thold;
+    }
+
     fn transcribe(&mut self, audio: &[f32], _sample_rate: u32) -> Result<String> {
         let mut state = self.ctx.create_state()?;
         let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: 1.0 });
         params.set_n_threads(4);
-        params.set_language(Some("en"));
+        let lang = if self.language == "auto" { None } else { Some(self.language.as_str()) };
+        params.set_language(lang);
+        params.set_no_speech_thold(self.no_speech_thold);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);

@@ -42,6 +42,8 @@ pub trait HelperSpawner: Send + 'static {
 /// Production spawner: actually launches `buddy-sck-helper`.
 pub struct RealHelperSpawner {
     pub apps: Vec<String>,
+    pub speech_threshold: f32,
+    pub silence_endpoint_ms: u32,
 }
 
 impl HelperSpawner for RealHelperSpawner {
@@ -49,7 +51,13 @@ impl HelperSpawner for RealHelperSpawner {
         let (producer, consumer) = create_ring_buffer();
         let (capture, eof_rx) = SystemCapture::start(producer, &self.apps)?;
         let (seg_stop_tx, seg_stop_rx) = mpsc::sync_channel::<()>(0);
-        let seg_thread = start_system_segmenter(consumer, chunk_tx, seg_stop_rx)?;
+        let seg_thread = start_system_segmenter(
+            consumer,
+            chunk_tx,
+            seg_stop_rx,
+            self.speech_threshold,
+            self.silence_endpoint_ms,
+        )?;
         Ok(SpawnedHelper {
             eof_rx,
             seg_stop_tx,

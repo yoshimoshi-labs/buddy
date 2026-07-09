@@ -12,6 +12,7 @@ import PluginsSection from '../components/settings/PluginsSection'
 import type { PluginConfig } from '../plugins/types'
 import DisplaySection from '../components/settings/DisplaySection'
 import StorageSection from '../components/settings/StorageSection'
+import AdvancedSection from '../components/settings/AdvancedSection'
 
 interface Props {
   onToast: (msg: string) => void
@@ -20,13 +21,14 @@ interface Props {
 export default function Settings({ onToast }: Props) {
   const { settings, refresh, update } = useSettings()
   const [expanded, setExpanded] = useState({
-    transcriptionService: true,
-    capture: true,
-    permissions: true,
-    appearance: true,
-    storage: true,
-    ai: true,
-    plugins: true,
+    transcriptionService: false,
+    capture: false,
+    permissions: false,
+    appearance: false,
+    storage: false,
+    ai: false,
+    plugins: false,
+    advanced: false,
   })
   const [modelStates, setModelStates] = useState<ModelStateEntry[]>([])
   const [runningApps, setRunningApps] = useState<RunningApp[]>([])
@@ -308,6 +310,18 @@ export default function Settings({ onToast }: Props) {
                 </div>
               )}
             </>
+          )}
+        </section>
+
+        {/* ── Advanced ────────────────────────────────────────────── */}
+        <section className="settings-section">
+          <div className="settings-section-header" onClick={() => toggleSection('advanced')}>
+            <span className="settings-section-label">Advanced</span>
+            <div className="settings-flex-gap" />
+            <span className={`settings-chevron${expanded.advanced ? ' open' : ''}`}>▶</span>
+          </div>
+          {expanded.advanced && (
+            <AdvancedSection />
           )}
         </section>
 

@@ -17,6 +17,12 @@ const BASE_SETTINGS: SettingsData = {
   transcript_variant: 'toolbar',
   disabled_plugins: [],
   use_keychain: false,
+  mic_label: '',
+  system_label: '',
+  speech_threshold: 0.5,
+  silence_endpoint_ms: 500,
+  no_speech_thold: 0.6,
+  transcription_language: 'en',
 }
 
 vi.mock('../../lib/backend', () => ({

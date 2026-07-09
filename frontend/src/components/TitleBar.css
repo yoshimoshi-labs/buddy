@@ -13,6 +13,8 @@
   flex-shrink: 0;
   /* Allow Tauri window drag from the title bar */
   -webkit-app-region: drag;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Make interactive elements non-draggable so clicks work */

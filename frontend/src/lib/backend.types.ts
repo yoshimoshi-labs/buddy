@@ -17,6 +17,10 @@ export interface SettingsData {
   use_keychain: boolean
   mic_label: string
   system_label: string
+  speech_threshold: number
+  silence_endpoint_ms: number
+  no_speech_thold: number
+  transcription_language: string
 }
 
 export interface ModelUiState {
@@ -60,6 +64,7 @@ export interface ModelProgress {
 }
 
 export interface SaveCustomWhisperArgs {
+  [key: string]: unknown
   repo: string
   file: string
   label: string
@@ -68,6 +73,7 @@ export interface SaveCustomWhisperArgs {
 }
 
 export interface InvokePluginArgs {
+  [key: string]: unknown
   pluginId: string
   selection: { item_ids: string[]; text: string }
   anchor: string | null

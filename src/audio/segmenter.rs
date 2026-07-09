@@ -6,9 +6,11 @@ use super::{AudioSource, ChunkPass, UtteranceChunk};
 const FRAME_SIZE: usize = 512;
 const SAMPLE_RATE: u32 = 16_000;
 const PREVIEW_INTERVAL_SAMPLES: usize = SAMPLE_RATE as usize; // 1 s
-const SILENCE_ENDPOINT_SAMPLES: usize = SAMPLE_RATE as usize / 2; // 500 ms
 const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE as usize * 8; // 8 s cap
-const SPEECH_THRESHOLD: f32 = 0.5;
+
+// Defaults used by tests and when no config is supplied.
+pub const DEFAULT_SPEECH_THRESHOLD: f32 = 0.5;
+pub const DEFAULT_SILENCE_ENDPOINT_MS: u32 = 500;
 
 enum SegmenterState {
     Idle,
@@ -25,15 +27,26 @@ pub struct UtteranceSegmenter<F> {
     chunk_tx: Sender<UtteranceChunk>,
     source: AudioSource,
     state: SegmenterState,
+    speech_threshold: f32,
+    silence_endpoint_samples: usize,
 }
 
 impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
-    pub fn new(vad_score: F, chunk_tx: Sender<UtteranceChunk>, source: AudioSource) -> Self {
+    pub fn new(
+        vad_score: F,
+        chunk_tx: Sender<UtteranceChunk>,
+        source: AudioSource,
+        speech_threshold: f32,
+        silence_endpoint_ms: u32,
+    ) -> Self {
+        let silence_endpoint_samples = (SAMPLE_RATE as usize * silence_endpoint_ms as usize) / 1000;
         Self {
             vad_score,
             chunk_tx,
             source,
             state: SegmenterState::Idle,
+            speech_threshold,
+            silence_endpoint_samples,
         }
     }
 
@@ -41,7 +54,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
     pub fn process_frame(&mut self, frame: &[f32]) {
         debug_assert_eq!(frame.len(), FRAME_SIZE);
         let score = (&mut self.vad_score)(frame);
-        let is_speech = score >= SPEECH_THRESHOLD;
+        let is_speech = score >= self.speech_threshold;
 
         match &mut self.state {
             SegmenterState::Idle => {
@@ -85,7 +98,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                 }
 
                 // Check endpoint conditions
-                let trailing_silence_hit = *silence_samples >= SILENCE_ENDPOINT_SAMPLES;
+                let trailing_silence_hit = *silence_samples >= self.silence_endpoint_samples;
                 let cap_hit = total >= MAX_UTTERANCE_SAMPLES;
 
                 if trailing_silence_hit || cap_hit {
@@ -138,8 +151,10 @@ mod tests {
     }
 
     // 500 ms of silence = 8000 samples = ceil(8000/512) = 16 frames
+    const DEFAULT_SILENCE_SAMPLES: usize =
+        (SAMPLE_RATE as usize * DEFAULT_SILENCE_ENDPOINT_MS as usize) / 1000;
     const SILENCE_FRAMES_FOR_ENDPOINT: usize =
-        (SILENCE_ENDPOINT_SAMPLES + FRAME_SIZE - 1) / FRAME_SIZE;
+        (DEFAULT_SILENCE_SAMPLES + FRAME_SIZE - 1) / FRAME_SIZE;
 
     fn make_segmenter(
         tx: Sender<UtteranceChunk>,
@@ -152,6 +167,8 @@ mod tests {
             },
             tx,
             AudioSource::Mic,
+            DEFAULT_SPEECH_THRESHOLD,
+            DEFAULT_SILENCE_ENDPOINT_MS,
         )
     }
 

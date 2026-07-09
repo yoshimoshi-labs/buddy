@@ -9,7 +9,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use crate::audio::pipeline::AudioPipeline;
+use crate::audio::pipeline::{AudioPipeline, PipelineConfig};
 use crate::engine::TranscriptionEngine;
 use crate::session::{Mutation, SessionStatus};
 use crate::transcript::TranscriptEntry;
@@ -25,6 +25,7 @@ enum Command {
         confirmed: EngineSlot,
         apps: Vec<String>,
         allow_preview: bool,
+        config: PipelineConfig,
         reply: Sender<Result<(), String>>,
     },
     Pause,
@@ -66,6 +67,7 @@ impl RecordingService {
         confirmed: EngineSlot,
         apps: Vec<String>,
         allow_preview: bool,
+        config: PipelineConfig,
     ) -> Result<(), String> {
         {
             let flags = self.flags.lock().unwrap();
@@ -75,7 +77,7 @@ impl RecordingService {
         }
 
         let (reply_tx, reply_rx) = mpsc::channel();
-        self.send(Command::Start { preview, confirmed, apps, allow_preview, reply: reply_tx })?;
+        self.send(Command::Start { preview, confirmed, apps, allow_preview, config, reply: reply_tx })?;
         reply_rx
             .recv()
             .map_err(|_| "Recording thread stopped".to_string())??;
@@ -151,9 +153,9 @@ fn pipeline_loop(cmd_rx: Receiver<Command>, session: Arc<SessionService>) {
 
     for cmd in cmd_rx {
         match cmd {
-            Command::Start { preview, confirmed, apps, allow_preview, reply } => {
+            Command::Start { preview, confirmed, apps, allow_preview, config, reply } => {
                 let (transcript_tx, transcript_rx) = mpsc::channel::<TranscriptEntry>();
-                match AudioPipeline::start(transcript_tx, preview, confirmed, apps, allow_preview) {
+                match AudioPipeline::start(transcript_tx, preview, confirmed, apps, allow_preview, config) {
                     Ok((p, status_rx)) => {
                         pipeline = Some(p);
                         session.set_status(SessionStatus::Recording);

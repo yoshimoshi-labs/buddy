@@ -9,6 +9,7 @@ pub trait TranscriptionEngine: Send {
     fn name(&self) -> &str;
     #[allow(dead_code)]
     fn model_label(&self) -> &str;
+    fn apply_pipeline_config(&mut self, _language: &str, _no_speech_thold: f32) {}
 }
 
 /// The one place a `ModelSpec` becomes a running engine. Resolves the model
