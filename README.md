@@ -92,6 +92,58 @@ cargo tauri build
 ---
 
 
+## Architecture
+
+```mermaid
+flowchart TD
+    MIC["Microphone\n(cpal)"]
+    SYS["System audio\n(buddy-sck-helper)"]
+    VAD["VAD + Segmenter\n(Silero)"]
+    PIPE["AudioPipeline"]
+    PREV["Preview engine\n(Moonshine ONNX)"]
+    CONF["Confirmed engine\n(Whisper GGML / Metal)"]
+    SESSION["SessionService\n(single writer)"]
+    STORE["SessionStore\n(journal + snapshot)"]
+    SINK["EventSink → Tauri emit"]
+    FE["Frontend\nsession-event stream"]
+
+    MIC --> PIPE
+    SYS --> PIPE
+    PIPE --> VAD
+    VAD -->|utterance chunks| PREV
+    VAD -->|utterance chunks| CONF
+    PREV -->|provisional entries| SESSION
+    CONF -->|confirmed entries| SESSION
+    SESSION --> STORE
+    SESSION --> SINK
+    SINK --> FE
+
+    subgraph Model management
+        HF["HuggingFace Hub\n(hf-hub)"]
+        CACHE["Local model cache"]
+        MREG["ModelService\n(registry + download)"]
+        HF --> CACHE
+        MREG --> CACHE
+        CACHE -->|load| CONF
+        CACHE -->|load| PREV
+    end
+
+    subgraph Plugin execution
+        FE2["Frontend\n(invoke plugin)"]
+        PR["PluginRunner"]
+        TMPL["Template expansion"]
+        LLM["LLMProvider\n(Anthropic · Gemini · OpenAI · Ollama)"]
+        FE2 --> PR
+        PR --> TMPL
+        TMPL --> LLM
+        LLM -->|streaming deltas| SESSION
+    end
+```
+
+For a full breakdown of modules, services, and the IPC boundary, see [documentation/architecture.md](documentation/architecture.md).
+
+---
+
 ## Built with
 
 Buddy is built in **Rust** with a **Tauri 2** shell and a React frontend. The transcription core uses [whisper-rs](https://github.com/tazz4843/whisper-rs) (Metal-accelerated) and [ONNX Runtime](https://onnxruntime.ai/) for Moonshine.
