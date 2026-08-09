@@ -74,12 +74,12 @@ export const cancelFileJob = (index: number) =>
 export const cancelFileBatch = () => invoke<void>('cancel_file_batch')
 export const fileBatchStatus = () => invoke<FileJobDto[]>('file_batch_status')
 
-/** Native multi-select open dialog filtered to `.wav`. Returns absolute paths
- * (empty if the user cancelled). */
+/** Native multi-select open dialog filtered to supported audio files. Returns
+ * absolute paths (empty if the user cancelled). */
 export async function pickWavFiles(): Promise<string[]> {
   const result = await open({
     multiple: true,
-    filters: [{ name: 'WAV audio', extensions: ['wav'] }],
+    filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a'] }],
   })
   if (result === null) return []
   return Array.isArray(result) ? result : [result]

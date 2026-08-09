@@ -89,7 +89,7 @@ export default function FileTranscribe({ onToast, files, recordingActive }: Prop
             </button>
             <span className="files-config-hint">
               {selected.length === 0
-                ? 'Select one or more .wav files'
+                ? 'Select one or more audio files (.wav, .mp3, .m4a)'
                 : `${selected.length} file${selected.length === 1 ? '' : 's'} selected`}
             </span>
           </div>
@@ -166,7 +166,7 @@ export default function FileTranscribe({ onToast, files, recordingActive }: Prop
 
         {jobs.length === 0 && selected.length === 0 && (
           <div className="files-empty">
-            Add .wav files and pick an output folder to transcribe them offline.
+            Add audio files (.wav, .mp3, .m4a) and pick an output folder to transcribe them offline.
           </div>
         )}
       </div>

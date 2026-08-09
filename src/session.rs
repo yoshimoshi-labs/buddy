@@ -372,13 +372,36 @@ pub fn render(session: &Session, format: Format) -> String {
     }
 }
 
+/// A paragraph break is inserted in file-mode exports between two consecutive
+/// transcript entries whose source-audio offsets are more than this far apart,
+/// mirroring how a natural pause groups speech into paragraphs.
+const PARAGRAPH_GAP_MS: u64 = 2000;
+
+/// Whether a paragraph break belongs between two consecutive transcript entries.
+/// Only file-mode entries (both carrying a `source_offset_ms`) qualify; live
+/// entries never trigger one.
+fn paragraph_break(prev_offset: Option<u64>, cur_offset: Option<u64>) -> bool {
+    match (prev_offset, cur_offset) {
+        (Some(prev), Some(cur)) => cur.saturating_sub(prev) > PARAGRAPH_GAP_MS,
+        _ => false,
+    }
+}
+
 fn render_txt(session: &Session) -> String {
     let mut out = String::new();
+    let mut prev_offset: Option<u64> = None;
     for item in &session.items {
         match item {
-            Item::Transcript(e) => out.push_str(&format_line(e)),
+            Item::Transcript(e) => {
+                if paragraph_break(prev_offset, e.source_offset_ms) {
+                    out.push('\n');
+                }
+                out.push_str(&format_line(e));
+                prev_offset = e.source_offset_ms;
+            }
             Item::Note(n) if !n.text.is_empty() => {
                 out.push_str(&format!("[note] {}\n", n.text));
+                prev_offset = None;
             }
             Item::Note(_) => {}
         }
@@ -388,11 +411,21 @@ fn render_txt(session: &Session) -> String {
 
 fn render_md(session: &Session) -> String {
     let mut out = format!("# {}\n\n", session.title);
+    let mut prev_offset: Option<u64> = None;
     for item in &session.items {
         match item {
-            Item::Transcript(e) => out.push_str(&render_md_entry(e)),
+            Item::Transcript(e) => {
+                // Entries already end in a blank line; an extra one widens the gap
+                // into a visible paragraph break.
+                if paragraph_break(prev_offset, e.source_offset_ms) {
+                    out.push('\n');
+                }
+                out.push_str(&render_md_entry(e));
+                prev_offset = e.source_offset_ms;
+            }
             Item::Note(n) if !n.text.is_empty() => {
                 out.push_str(&format!("> {}\n\n", n.text));
+                prev_offset = None;
             }
             Item::Note(_) => {}
         }
@@ -932,11 +965,14 @@ mod tests {
         s.items.push(Item::Transcript(file_entry("second line", 63_000)));
         s.items.push(Item::Transcript(file_entry("late line", 3_725_000)));
 
+        // Each pair is >2s apart, so a paragraph break (blank line) separates them.
         let out = render(&s, Format::Txt);
         assert_eq!(
             out,
             "[0:00] first line\n\
+             \n\
              [1:03] second line\n\
+             \n\
              [1:02:05] late line\n"
         );
     }
@@ -948,12 +984,44 @@ mod tests {
         s.items.push(Item::Transcript(file_entry("first line", 0)));
         s.items.push(Item::Transcript(file_entry("second line", 63_000)));
 
+        // The two entries are >2s apart, so an extra blank line widens the gap.
         let out = render(&s, Format::Md);
         assert_eq!(
             out,
             "# Recording.wav\n\n\
              [0:00] first line\n\n\
+             \n\
              [1:03] second line\n\n"
         );
+    }
+
+    #[test]
+    fn render_txt_paragraph_break_only_past_threshold() {
+        let mut s = Session::new();
+        // 0.0s, 1.5s (within 2s → same paragraph), 4.0s (>2s later → break).
+        s.items.push(Item::Transcript(file_entry("a", 0)));
+        s.items.push(Item::Transcript(file_entry("b", 1_500)));
+        s.items.push(Item::Transcript(file_entry("c", 4_000)));
+
+        let out = render(&s, Format::Txt);
+        assert_eq!(
+            out,
+            "[0:00] a\n\
+             [0:01] b\n\
+             \n\
+             [0:04] c\n"
+        );
+    }
+
+    #[test]
+    fn render_txt_live_entries_never_break() {
+        // Live entries carry no offset, so the paragraph logic never fires even
+        // though wall-clock lines look like a big jump.
+        let mut s = Session::new();
+        s.items.push(Item::Transcript(fixed_entry("first")));
+        s.items.push(Item::Transcript(fixed_entry("second")));
+
+        let out = render(&s, Format::Txt);
+        assert_eq!(out.lines().filter(|l| l.is_empty()).count(), 0);
     }
 }

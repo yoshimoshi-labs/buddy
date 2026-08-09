@@ -18,6 +18,9 @@ path = "src/bin/bench_moonshine.rs"
 [dependencies]
 cpal = "0.15"
 hound = "3"
+# mp3/m4a decoding for file transcription (WAV stays on `hound`). `isomp4` is the
+# m4a container; `aac`/`alac` are the codecs found inside it.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac", "alac"] }
 rubato = "3"
 ringbuf = "0.5"
 whisper-rs = { version = "0.16", features = ["metal"] }

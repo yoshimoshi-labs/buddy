@@ -26,6 +26,23 @@ const RESAMPLE_CHUNK: usize = 4096;
 /// frames; the driver then returns early and the caller discards the partial result.
 pub type CancelToken = Arc<AtomicBool>;
 
+/// Decode any supported audio file to interleaved f32 samples in `[-1.0, 1.0]`.
+///
+/// Dispatches on the file extension: `.wav` goes through `hound` ([`decode_wav`]),
+/// everything else (`.mp3`, `.m4a`, …) through `symphonia` ([`decode_symphonia`]).
+/// The rest of the driver is format-agnostic — it only sees the returned samples.
+/// Returns `(interleaved_samples, sample_rate, channels)`.
+pub fn decode_audio(path: &Path) -> Result<(Vec<f32>, u32, u16)> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("wav") => decode_wav(path),
+        _ => decode_symphonia(path),
+    }
+}
+
 /// Decode a WAV file to interleaved f32 samples in `[-1.0, 1.0]`.
 ///
 /// Returns `(interleaved_samples, sample_rate, channels)`. Supports int16/int24/int32 and
@@ -65,6 +82,91 @@ pub fn decode_wav(path: &Path) -> Result<(Vec<f32>, u32, u16)> {
     Ok((samples, spec.sample_rate, spec.channels))
 }
 
+/// Decode a compressed audio file (mp3/m4a) to interleaved f32 samples via `symphonia`.
+///
+/// Returns `(interleaved_samples, sample_rate, channels)` on the same contract as
+/// [`decode_wav`]. Corrupt/unsupported files produce an `Err`, isolating the failure to a
+/// single file. Individual undecodable packets are skipped rather than aborting the whole
+/// decode (a partial file still yields a usable transcript).
+pub fn decode_symphonia(path: &Path) -> Result<(Vec<f32>, u32, u16)> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error as SymphoniaError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("opening audio file {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+    // The extension hint helps the probe pick the right demuxer.
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+
+    let probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .with_context(|| format!("probing audio file {}", path.display()))?;
+    let mut format = probed.format;
+
+    let track = format
+        .default_track()
+        .ok_or_else(|| anyhow::anyhow!("no audio track in {}", path.display()))?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .with_context(|| format!("no decoder for {}", path.display()))?;
+
+    let mut interleaved: Vec<f32> = Vec::new();
+    let mut sample_rate: u32 = track.codec_params.sample_rate.unwrap_or(0);
+    let mut channels: u16 = track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u16)
+        .unwrap_or(0);
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            // Clean end-of-stream: symphonia reports it as an UnexpectedEof IoError.
+            Err(SymphoniaError::IoError(e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                if sample_rate == 0 {
+                    sample_rate = spec.rate;
+                }
+                if channels == 0 {
+                    channels = spec.channels.count() as u16;
+                }
+                let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                buf.copy_interleaved_ref(decoded);
+                interleaved.extend_from_slice(buf.samples());
+            }
+            // A single corrupt/undecodable packet: skip it and keep going.
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(e) => return Err(e).with_context(|| format!("decoding {}", path.display())),
+        }
+    }
+
+    if sample_rate == 0 || channels == 0 {
+        anyhow::bail!("{}: no decodable audio", path.display());
+    }
+    Ok((interleaved, sample_rate, channels))
+}
+
 /// Decode `path` and drive it through a fresh [`UtteranceSegmenter`], emitting utterance
 /// chunks on `chunk_tx`.
 ///
@@ -89,7 +191,7 @@ where
     F: FnMut(&[f32]) -> f32,
     P: FnMut(f32),
 {
-    let (interleaved, sample_rate, channels) = decode_wav(path)?;
+    let (interleaved, sample_rate, channels) = decode_audio(path)?;
     let mono = downmix_to_mono(&interleaved, channels as usize);
     let total_source = mono.len().max(1); // avoid div-by-zero on empty input
 
@@ -254,6 +356,66 @@ mod tests {
         assert_eq!(out.len(), 4);
         assert!((out[1] - 0.5).abs() < 1e-6);
         assert!((out[2] + 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn decode_audio_routes_wav_to_hound() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("mono.wav");
+        let samples: Vec<i16> = vec![0, i16::MAX, i16::MIN, 0];
+        write_wav_i16(&path, &samples, 16_000, 1);
+
+        // The dispatcher must produce byte-identical output to the direct hound path.
+        let via_dispatch = decode_audio(&path).unwrap();
+        let via_hound = decode_wav(&path).unwrap();
+        assert_eq!(via_dispatch, via_hound);
+    }
+
+    #[test]
+    fn decode_audio_non_wav_garbage_errors() {
+        // A file with a compressed-audio extension but junk content must error via
+        // the symphonia path, not panic — feeds per-file failure isolation.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("garbage.mp3");
+        std::fs::write(&path, b"not actually an mp3 stream at all").unwrap();
+        assert!(decode_audio(&path).is_err());
+    }
+
+    /// Round-trip a generated tone through m4a (AAC) using macOS `afconvert`, then
+    /// decode it with symphonia. Skipped if the conversion tool is unavailable or
+    /// fails, so the test never blocks non-macOS / minimal environments.
+    #[test]
+    fn decode_symphonia_roundtrips_m4a() {
+        let dir = tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        // 1 s of 440 Hz tone at 16 kHz mono.
+        let buf = silence_tone_silence(0.0, 1.0, 0.0);
+        let i16buf: Vec<i16> = buf.iter().map(|s| (s * i16::MAX as f32) as i16).collect();
+        write_wav_i16(&wav, &i16buf, 16_000, 1);
+
+        let m4a = dir.path().join("tone.m4a");
+        let status = std::process::Command::new("afconvert")
+            .args(["-f", "m4af", "-d", "aac"])
+            .arg(&wav)
+            .arg(&m4a)
+            .status();
+        match status {
+            Ok(s) if s.success() && m4a.exists() => {}
+            _ => return, // tool missing or failed — skip.
+        }
+
+        let (samples, rate, channels) = decode_symphonia(&m4a).unwrap();
+        assert_eq!(rate, 16_000, "sample rate preserved through m4a");
+        assert_eq!(channels, 1, "mono preserved");
+        // AAC adds encoder delay/padding, so lengths differ; just require the
+        // decode produced a comparable amount of audio (within ~25%).
+        let ratio = samples.len() as f32 / i16buf.len() as f32;
+        assert!(
+            (0.75..1.25).contains(&ratio),
+            "decoded length {} vs source {} (ratio {ratio})",
+            samples.len(),
+            i16buf.len()
+        );
     }
 
     #[test]

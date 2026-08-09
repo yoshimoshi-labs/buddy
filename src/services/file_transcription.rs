@@ -163,12 +163,19 @@ impl FileTranscriber for WhisperFileTranscriber {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
+            // Cancellable so a long utterance aborts mid-inference instead of
+            // only being checked between utterances.
             let text = self
                 .engine
                 .lock()
                 .unwrap()
-                .transcribe(&chunk.samples, SAMPLE_RATE as u32)
+                .transcribe_cancellable(&chunk.samples, SAMPLE_RATE as u32, cancel)
                 .map_err(|e| format!("transcribing {}: {e}", path.display()))?;
+            // A mid-inference abort returns whatever partial text it had; treat a
+            // now-set flag as cancellation and stop before recording the entry.
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             let source_offset_ms = chunk.start_sample.map(|s| s * 1000 / SAMPLE_RATE);
             on_entry(TranscriptEntry {
                 utterance_id: chunk.utterance_id,

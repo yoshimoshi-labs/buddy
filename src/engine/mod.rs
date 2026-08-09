@@ -5,6 +5,22 @@ use crate::models::{ModelFamily, ModelSpec};
 
 pub trait TranscriptionEngine: Send {
     fn transcribe(&mut self, audio: &[f32], sample_rate: u32) -> anyhow::Result<String>;
+
+    /// Like [`transcribe`](Self::transcribe), but aborts the in-flight inference
+    /// early when `cancel` flips to `true`. The default ignores `cancel` (behaves
+    /// exactly like `transcribe`); engines that support mid-utterance abort
+    /// (Whisper, via `set_abort_callback_safe`) override it. File transcription
+    /// uses this so a long utterance can be cancelled without waiting for it to
+    /// finish, rather than only checking cancellation between utterances.
+    fn transcribe_cancellable(
+        &mut self,
+        audio: &[f32],
+        sample_rate: u32,
+        _cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> anyhow::Result<String> {
+        self.transcribe(audio, sample_rate)
+    }
+
     #[allow(dead_code)]
     fn name(&self) -> &str;
     #[allow(dead_code)]

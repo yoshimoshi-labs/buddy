@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use anyhow::Result;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -8,6 +11,22 @@ pub struct WhisperEngine {
     model_label: String,
     language: String,
     no_speech_thold: f32,
+}
+
+/// Raw ggml abort callback. `user_data` points at the shared cancel [`AtomicBool`];
+/// returning `true` tells whisper to abort the in-flight inference.
+///
+/// We wire this by hand instead of `FullParams::set_abort_callback_safe` because that
+/// method is unsound in whisper-rs 0.16.0: its trampoline is instantiated with the
+/// concrete closure type `F` while the user-data it stores is a `Box<dyn FnMut() -> bool>`,
+/// so it reinterprets the pointer as the wrong type and calls into garbage memory (the
+/// symptom is a "generic whisper error" with a code that varies run to run). This
+/// hand-rolled version reads the flag the caller actually stored.
+unsafe extern "C" fn abort_trampoline(user_data: *mut std::ffi::c_void) -> bool {
+    if user_data.is_null() {
+        return false;
+    }
+    (*(user_data as *const AtomicBool)).load(Ordering::Relaxed)
 }
 
 impl WhisperEngine {
@@ -24,15 +43,10 @@ impl WhisperEngine {
             no_speech_thold: 0.6,
         })
     }
-}
 
-impl TranscriptionEngine for WhisperEngine {
-    fn apply_pipeline_config(&mut self, language: &str, no_speech_thold: f32) {
-        self.language = language.to_string();
-        self.no_speech_thold = no_speech_thold;
-    }
-
-    fn transcribe(&mut self, audio: &[f32], _sample_rate: u32) -> Result<String> {
+    /// Shared inference core. When `cancel` is `Some`, an abort callback checks it
+    /// so the C-level inference bails out mid-utterance once it flips to `true`.
+    fn run(&mut self, audio: &[f32], cancel: Option<Arc<AtomicBool>>) -> Result<String> {
         let mut state = self.ctx.create_state()?;
         let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: 1.0 });
         params.set_n_threads(4);
@@ -43,8 +57,19 @@ impl TranscriptionEngine for WhisperEngine {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        if let Some(cancel) = &cancel {
+            // `cancel` (an owned local) outlives the synchronous `full` call below, so
+            // the pointer into its `AtomicBool` stays valid for as long as the callback
+            // can fire. Nothing is leaked — no heap closure is involved.
+            unsafe {
+                params.set_abort_callback(Some(abort_trampoline));
+                params.set_abort_callback_user_data(Arc::as_ptr(cancel) as *mut std::ffi::c_void);
+            }
+        }
 
         state.full(params, audio)?;
+        // Keep `cancel` alive until the callback can no longer fire.
+        drop(cancel);
 
         let n = state.full_n_segments();
         let mut text = String::new();
@@ -59,6 +84,26 @@ impl TranscriptionEngine for WhisperEngine {
             }
         }
         Ok(text)
+    }
+}
+
+impl TranscriptionEngine for WhisperEngine {
+    fn apply_pipeline_config(&mut self, language: &str, no_speech_thold: f32) {
+        self.language = language.to_string();
+        self.no_speech_thold = no_speech_thold;
+    }
+
+    fn transcribe(&mut self, audio: &[f32], _sample_rate: u32) -> Result<String> {
+        self.run(audio, None)
+    }
+
+    fn transcribe_cancellable(
+        &mut self,
+        audio: &[f32],
+        _sample_rate: u32,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<String> {
+        self.run(audio, Some(Arc::clone(cancel)))
     }
 
     fn name(&self) -> &str {
@@ -98,6 +143,7 @@ mod tests {
     use super::*;
     use crate::audio::{AudioSource, ChunkPass, UtteranceChunk};
     use crate::transcript::{EntryState, Speaker, TranscriptEntry};
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
     use uuid::Uuid;
 
@@ -122,6 +168,18 @@ mod tests {
         let _engine: Box<dyn TranscriptionEngine> = Box::new(FakeEngine {
             response: "ok".into(),
         });
+    }
+
+    #[test]
+    fn default_transcribe_cancellable_delegates_to_transcribe() {
+        // FakeEngine does not override `transcribe_cancellable`, so the default
+        // must behave exactly like `transcribe` and ignore the cancel flag.
+        let mut engine = FakeEngine { response: "delegated".into() };
+        let cancel = Arc::new(AtomicBool::new(true)); // set — still ignored by default
+        let out = engine
+            .transcribe_cancellable(&[0.0; 8], 16_000, &cancel)
+            .unwrap();
+        assert_eq!(out, "delegated");
     }
 
     #[test]
