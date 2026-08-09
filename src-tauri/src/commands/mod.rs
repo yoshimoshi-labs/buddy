@@ -4,12 +4,14 @@
 //! managed [`App`](buddy::services::App), and maps the error. No logic, no I/O,
 //! no locks live here — those belong to the services.
 
+pub mod file_transcription;
 pub mod models;
 pub mod plugins;
 pub mod recording;
 pub mod session;
 pub mod system;
 
+pub use file_transcription::*;
 pub use models::*;
 pub use plugins::*;
 pub use recording::*;

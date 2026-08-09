@@ -9,6 +9,11 @@ use buddy::session::Format;
 
 #[tauri::command]
 pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
+    // §8 mutual exclusion: the confirmed engine slot is shared with the file
+    // transcription batch, so the two can't run at once.
+    if state.file_transcription.is_active() {
+        return Err("Wait for the file transcription batch to finish before recording".to_string());
+    }
     let (preview, confirmed) = state.models.engines();
     let settings = state.settings.get();
     let config = PipelineConfig {

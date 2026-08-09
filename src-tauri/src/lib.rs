@@ -23,6 +23,7 @@ impl EventSink for TauriSink {
 pub fn run() {
     env_logger::init();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // The AppHandle only exists here, so services (which emit through
             // it) are constructed in setup rather than at `.manage()` time.
@@ -72,6 +73,10 @@ pub fn run() {
             delete_session,
             export_session,
             restore_session,
+            start_file_batch,
+            cancel_file_job,
+            cancel_file_batch,
+            file_batch_status,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash
