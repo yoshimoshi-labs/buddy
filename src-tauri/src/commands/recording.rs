@@ -14,7 +14,9 @@ pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
     if state.file_transcription.is_active() {
         return Err("Wait for the file transcription batch to finish before recording".to_string());
     }
-    let (preview, confirmed) = state.models.engines();
+    // Load the engines now (lazy load): the models only occupy memory while
+    // recording, and are freed when the pipeline is torn down on stop.
+    let (preview, confirmed) = state.models.load_recording_engines()?;
     let settings = state.settings.get();
     let config = PipelineConfig {
         speech_threshold: settings.speech_threshold,

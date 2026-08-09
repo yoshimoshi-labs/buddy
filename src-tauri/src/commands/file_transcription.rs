@@ -39,7 +39,9 @@ pub fn start_file_batch(
     }
     let format = parse_format(&format)?;
 
-    let (_preview, confirmed) = state.models.engines();
+    // Load the confirmed engine now (lazy load): it is owned by the transcriber
+    // and freed when the batch worker drops it on completion.
+    let confirmed = state.models.load_confirmed_engine()?;
     let settings = state.settings.get();
     let transcriber = Arc::new(WhisperFileTranscriber::new(
         confirmed,

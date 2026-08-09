@@ -36,12 +36,10 @@ pub fn save_settings(state: State<'_, App>, new_settings: Settings) -> Result<()
             }
         }
     }
-    let previous_allow_preview = state.settings.get().allow_preview;
-    let new_allow_preview = s.allow_preview;
+    // `allow_preview` takes effect at the next recording start (the preview
+    // engine is loaded on demand from the current setting), so nothing needs to
+    // load/unload here.
     state.settings.set(s)?;
-    if previous_allow_preview != new_allow_preview {
-        state.models.set_allow_preview(new_allow_preview);
-    }
     Ok(())
 }
 

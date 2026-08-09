@@ -28,8 +28,6 @@ use crate::transcript::{EntryState, Speaker, TranscriptEntry};
 
 use super::EventSink;
 
-type EngineSlot = Arc<Mutex<Box<dyn TranscriptionEngine>>>;
-
 /// The segmenter's fixed working rate; `start_sample` offsets are in these units.
 const SAMPLE_RATE: u64 = 16_000;
 
@@ -104,15 +102,23 @@ pub trait FileTranscriber: Send + Sync + 'static {
 
 /// Production transcriber: the confirmed Whisper engine (§6) driven by the same
 /// Silero VAD + segmenter as the live pipeline, over [`drive_file`].
+///
+/// Owns its engine outright (rather than sharing a slot) so the model is freed
+/// as soon as the batch worker drops this transcriber — a model only stays
+/// resident while a batch is running.
 pub struct WhisperFileTranscriber {
-    engine: EngineSlot,
+    engine: Mutex<Box<dyn TranscriptionEngine>>,
     speech_threshold: f32,
     silence_endpoint_ms: u32,
 }
 
 impl WhisperFileTranscriber {
-    pub fn new(engine: EngineSlot, speech_threshold: f32, silence_endpoint_ms: u32) -> Self {
-        Self { engine, speech_threshold, silence_endpoint_ms }
+    pub fn new(
+        engine: Box<dyn TranscriptionEngine>,
+        speech_threshold: f32,
+        silence_endpoint_ms: u32,
+    ) -> Self {
+        Self { engine: Mutex::new(engine), speech_threshold, silence_endpoint_ms }
     }
 }
 

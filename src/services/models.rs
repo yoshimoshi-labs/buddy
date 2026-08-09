@@ -1,9 +1,12 @@
 //! The only place transcription engines are loaded.
 //!
-//! Owns the model registry state map, the two engine slots (preview /
-//! confirmed), and download jobs. Model lifecycle events go out on their own
-//! `model-progress` / `model-ready` / `model-error` channels — a different
-//! lifecycle from `session-event`, consumed only by Settings.
+//! Owns the model registry state map and download jobs. Engines are *not* held
+//! resident: a model only occupies memory while transcription is running, so it
+//! is loaded on demand at recording / file-batch start (`load_recording_engines`
+//! / `load_confirmed_engine`) and dropped by the caller when the work finishes.
+//! Model lifecycle events go out on their own `model-progress` / `model-ready` /
+//! `model-error` channels — a different lifecycle from `session-event`, consumed
+//! only by Settings.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -74,19 +77,13 @@ pub struct ModelService {
     settings: Arc<SettingsService>,
     sink: Arc<dyn EventSink>,
     states: Arc<Mutex<HashMap<ModelId, ModelUiState>>>,
-    preview_engine: EngineSlot,
-    confirmed_engine: EngineSlot,
 }
 
 impl ModelService {
     pub fn new(settings: Arc<SettingsService>, sink: Arc<dyn EventSink>) -> Self {
         let current = settings.get();
 
-        let preview_engine: EngineSlot = Arc::new(Mutex::new(Box::new(StubEngine)));
-        let confirmed_engine: EngineSlot = Arc::new(Mutex::new(Box::new(StubEngine)));
-
-        let registry = models::registry(&current);
-        let states: HashMap<ModelId, ModelUiState> = registry
+        let states: HashMap<ModelId, ModelUiState> = models::registry(&current)
             .iter()
             .map(|spec| {
                 let state = match models::check_status(spec) {
@@ -97,31 +94,60 @@ impl ModelService {
             })
             .collect();
 
-        let is_ready = |id: &ModelId| states.get(id).map(|s| s.is_ready()).unwrap_or(false);
-
-        if current.allow_preview && is_ready(&current.preview_model) {
-            if let Some(spec) = registry.iter().find(|s| s.id == current.preview_model) {
-                spawn_engine_load("preview-loader", spec.clone(), Arc::clone(&preview_engine));
-            }
-        }
-        if is_ready(&current.confirmed_model) {
-            if let Some(spec) = registry.iter().find(|s| s.id == current.confirmed_model) {
-                spawn_engine_load("confirmed-loader", spec.clone(), Arc::clone(&confirmed_engine));
-            }
-        }
-
         Self {
             settings,
             sink,
             states: Arc::new(Mutex::new(states)),
-            preview_engine,
-            confirmed_engine,
         }
     }
 
-    /// The engine slots the recording pipeline transcribes with.
-    pub fn engines(&self) -> (EngineSlot, EngineSlot) {
-        (Arc::clone(&self.preview_engine), Arc::clone(&self.confirmed_engine))
+    /// Load the engines a live recording needs, freshly, into new slots the
+    /// caller owns: the confirmed engine (required) plus the preview engine when
+    /// previews are enabled (best-effort — a preview load failure falls back to
+    /// the stub so recording still proceeds). The models are freed when the
+    /// returned slots are dropped, i.e. when recording stops.
+    pub fn load_recording_engines(&self) -> Result<(EngineSlot, EngineSlot), String> {
+        let current = self.settings.get();
+        let confirmed = self.load_model(&current.confirmed_model)?;
+        let preview: Box<dyn TranscriptionEngine> = if current.allow_preview {
+            match self.load_model(&current.preview_model) {
+                Ok(engine) => engine,
+                Err(e) => {
+                    log::warn!("Preview engine load failed, continuing without preview: {e}");
+                    Box::new(StubEngine)
+                }
+            }
+        } else {
+            Box::new(StubEngine)
+        };
+        Ok((Arc::new(Mutex::new(preview)), Arc::new(Mutex::new(confirmed))))
+    }
+
+    /// Load just the confirmed engine, for a file-transcription batch. The model
+    /// is freed when the caller drops the returned engine, i.e. when the batch
+    /// finishes.
+    pub fn load_confirmed_engine(&self) -> Result<Box<dyn TranscriptionEngine>, String> {
+        self.load_model(&self.settings.get().confirmed_model)
+    }
+
+    /// Resolve and load `model_id` into a fresh engine. Blocking (Metal load) —
+    /// call from a background/command thread. Fails fast if the model isn't
+    /// downloaded rather than silently kicking off a long download.
+    fn load_model(&self, model_id: &ModelId) -> Result<Box<dyn TranscriptionEngine>, String> {
+        let spec = models::spec_for(&self.settings.get(), model_id)
+            .ok_or_else(|| format!("Unknown model: {model_id}"))?;
+        let ready = self
+            .states
+            .lock()
+            .unwrap()
+            .get(model_id)
+            .map(|s| s.is_ready())
+            .unwrap_or(false);
+        if !ready {
+            return Err(format!("Model {model_id} is not downloaded"));
+        }
+        log::info!("Loading engine {model_id}…");
+        crate::engine::load(&spec).map_err(|e| e.to_string())
     }
 
     /// The registry projected to UI rows, with each model's current state.
@@ -199,70 +225,18 @@ impl ModelService {
             .lock()
             .unwrap()
             .insert(model_id.clone(), ModelUiState::NeedsDownload);
-
-        let current = self.settings.get();
-        if model_id == current.confirmed_model {
-            *self.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
-        }
-        if model_id == current.preview_model {
-            *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
-        }
         Ok(())
     }
 
-    /// React to the `allow_preview` setting changing. When disabled, unload the
-    /// preview engine to free memory; when enabled, load the current preview
-    /// model into the slot if it is downloaded. Reuses the same load path as
-    /// startup and `swap_preview` (`spawn_engine_load` → `crate::engine::load`),
-    /// so it is engine-family agnostic.
-    pub fn set_allow_preview(&self, enabled: bool) {
-        if !enabled {
-            *self.preview_engine.lock().unwrap() = Box::new(StubEngine);
-            log::info!("Preview disabled — preview engine unloaded");
-            return;
-        }
-
-        let current = self.settings.get();
-        let ready = self
-            .states
-            .lock()
-            .unwrap()
-            .get(&current.preview_model)
-            .map(|s| s.is_ready())
-            .unwrap_or(false);
-        if !ready {
-            return;
-        }
-        if let Some(spec) = models::spec_for(&current, &current.preview_model) {
-            spawn_engine_load("preview-loader", spec, Arc::clone(&self.preview_engine));
-        }
-    }
-
-    /// Make `model_id` the preview model, persist it, and load it into the
-    /// preview slot on a background thread. Emits `preview-swap-done` when done.
+    /// Make `model_id` the preview model and persist it. The new model is loaded
+    /// lazily at the next recording start, so there is nothing to load here.
     pub fn swap_preview(&self, model_id: ModelId) -> Result<(), String> {
-        let spec = models::spec_for(&self.settings.get(), &model_id)
+        models::spec_for(&self.settings.get(), &model_id)
             .ok_or_else(|| format!("Unknown model: {model_id}"))?;
 
         if let Err(e) = self.settings.update(|s| s.preview_model = model_id.clone()) {
             log::error!("Failed to save settings after preview swap: {e}");
         }
-
-        let preview_slot = Arc::clone(&self.preview_engine);
-        let sink = Arc::clone(&self.sink);
-        std::thread::Builder::new()
-            .name("preview-swap".into())
-            .spawn(move || {
-                match crate::engine::load(&spec) {
-                    Ok(new_engine) => {
-                        *preview_slot.lock().unwrap() = new_engine;
-                        log::info!("Preview engine swapped to {}", spec.id);
-                    }
-                    Err(e) => log::error!("Preview swap failed: {e}"),
-                }
-                sink.emit_json("preview-swap-done", serde_json::Value::Null);
-            })
-            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -276,49 +250,26 @@ impl ModelService {
 
         self.states.lock().unwrap().remove(&model_id);
 
-        let reset_confirmed = self.settings.update(|s| {
+        self.settings.update(|s| {
             s.custom_models
                 .retain(|c| models::custom_model_id(c) != model_id);
             if s.confirmed_model == model_id {
                 s.confirmed_model = ModelId::from(DEFAULT_MODEL_ID);
-                true
-            } else {
-                false
             }
         })?;
-
-        if reset_confirmed {
-            *self.confirmed_engine.lock().unwrap() = Box::new(StubEngine);
-        }
         Ok(())
     }
 
-    /// Make `model_id` the confirmed model, persist it, and load it into the
-    /// confirmed slot on a background thread. Emits `engine-swap-done` when the
-    /// load finishes.
+    /// Make `model_id` the confirmed model and persist it. The new model is
+    /// loaded lazily at the next recording / file-batch start, so there is
+    /// nothing to load here.
     pub fn swap(&self, model_id: ModelId) -> Result<(), String> {
-        let spec = models::spec_for(&self.settings.get(), &model_id)
+        models::spec_for(&self.settings.get(), &model_id)
             .ok_or_else(|| format!("Unknown model: {model_id}"))?;
 
         if let Err(e) = self.settings.update(|s| s.confirmed_model = model_id.clone()) {
             log::error!("Failed to save settings after engine swap: {e}");
         }
-
-        let confirmed_slot = Arc::clone(&self.confirmed_engine);
-        let sink = Arc::clone(&self.sink);
-        std::thread::Builder::new()
-            .name("engine-swap".into())
-            .spawn(move || {
-                match crate::engine::load(&spec) {
-                    Ok(new_engine) => {
-                        *confirmed_slot.lock().unwrap() = new_engine;
-                        log::info!("Confirmed engine swapped to {}", spec.id);
-                    }
-                    Err(e) => log::error!("Engine swap failed: {e}"),
-                }
-                sink.emit_json("engine-swap-done", serde_json::Value::Null);
-            })
-            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -326,9 +277,6 @@ impl ModelService {
         let model_id = spec.id.clone();
         let states = Arc::clone(&self.states);
         let sink = Arc::clone(&self.sink);
-        let settings = Arc::clone(&self.settings);
-        let preview_slot = Arc::clone(&self.preview_engine);
-        let confirmed_slot = Arc::clone(&self.confirmed_engine);
 
         std::thread::Builder::new()
             .name(format!("download-{model_id}"))
@@ -382,23 +330,8 @@ impl ModelService {
                                 serde_json::to_value(ModelIdPayload { model_id: model_id.clone() })
                                     .unwrap_or(serde_json::Value::Null),
                             );
-
-                            let current = settings.get();
-                            if model_id == current.preview_model {
-                                spawn_engine_load(
-                                    "preview-loader",
-                                    spec.clone(),
-                                    Arc::clone(&preview_slot),
-                                );
-                            }
-                            let confirmed_id = current.confirmed_model;
-                            if model_id == confirmed_id {
-                                spawn_engine_load(
-                                    "confirmed-loader",
-                                    spec.clone(),
-                                    Arc::clone(&confirmed_slot),
-                                );
-                            }
+                            // No eager engine load: the model is loaded on demand
+                            // at the next recording / file-batch start.
                         }
                         DownloadEvent::Error(msg) => {
                             log::error!("Download error for {model_id}: {msg}");
@@ -439,18 +372,4 @@ fn emit_progress(
         })
         .unwrap_or(serde_json::Value::Null),
     );
-}
-
-/// Loads `spec` into `slot` on a named background thread.
-pub fn spawn_engine_load(thread_name: &str, spec: ModelSpec, slot: EngineSlot) {
-    std::thread::Builder::new()
-        .name(thread_name.to_string())
-        .spawn(move || match crate::engine::load(&spec) {
-            Ok(engine) => {
-                *slot.lock().unwrap() = engine;
-                log::info!("Engine loaded: {}", spec.id);
-            }
-            Err(e) => log::error!("Failed to load engine {}: {e}", spec.id),
-        })
-        .ok();
 }
