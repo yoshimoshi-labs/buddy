@@ -33,7 +33,7 @@ pub fn start_file_batch(
     files: Vec<String>,
     output_dir: String,
     format: String,
-) -> Result<(), String> {
+) -> Result<Vec<FileJobDto>, String> {
     if state.recording.is_recording() {
         return Err("Stop the live recording before transcribing files".to_string());
     }

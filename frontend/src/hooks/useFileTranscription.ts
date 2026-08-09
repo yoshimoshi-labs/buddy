@@ -55,9 +55,9 @@ export function useFileTranscription(): FileTranscription {
   const startBatch = useCallback(
     async (files: string[], outputDir: string, format: 'txt' | 'md') => {
       // The service seeds the queue but doesn't emit per-row `queued` events, so
-      // hydrate the initial rows explicitly; live changes then arrive as events.
-      await backend.startFileBatch(files, outputDir, format)
-      const rows = await backend.fileBatchStatus()
+      // hydrate from the rows the start command returns; live changes then arrive
+      // as events.
+      const rows = await backend.startFileBatch(files, outputDir, format)
       setJobs(rows)
     },
     [],

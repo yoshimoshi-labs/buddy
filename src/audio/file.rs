@@ -192,7 +192,13 @@ where
     P: FnMut(f32),
 {
     let (interleaved, sample_rate, channels) = decode_audio(path)?;
-    let mono = downmix_to_mono(&interleaved, channels as usize);
+    // Already mono (common for voice uploads): take the buffer as-is instead of
+    // allocating and copying a second full-length Vec.
+    let mono = if channels == 1 {
+        interleaved
+    } else {
+        downmix_to_mono(&interleaved, channels as usize)
+    };
     let total_source = mono.len().max(1); // avoid div-by-zero on empty input
 
     let mut segmenter = UtteranceSegmenter::new(
@@ -208,18 +214,22 @@ where
     let mut fed_source: usize = 0;
     progress(0.0);
 
-    // Drains full frames out of `pending`. Returns false if cancellation was observed.
+    // Feeds full frames out of `pending`, passing slices (no per-frame allocation)
+    // and dropping the consumed prefix in a single shift. Returns false if
+    // cancellation was observed.
     macro_rules! drain_frames {
         () => {{
             let mut ok = true;
-            while pending.len() >= FRAME_SIZE {
+            let mut cursor = 0;
+            while cursor + FRAME_SIZE <= pending.len() {
                 if cancel.load(Ordering::Relaxed) {
                     ok = false;
                     break;
                 }
-                let frame: Vec<f32> = pending.drain(..FRAME_SIZE).collect();
-                segmenter.process_frame(&frame);
+                segmenter.process_frame(&pending[cursor..cursor + FRAME_SIZE]);
+                cursor += FRAME_SIZE;
             }
+            pending.drain(..cursor);
             ok
         }};
     }

@@ -95,7 +95,7 @@ impl AudioPipeline {
         allow_preview: bool,
         config: PipelineConfig,
     ) -> anyhow::Result<(Self, mpsc::Receiver<SystemAudioStatus>)> {
-        use super::segmenter::UtteranceSegmenter;
+        use super::segmenter::{build_silero_vad, UtteranceSegmenter};
         use super::AudioSource;
         use crate::transcript::EntryState;
 
@@ -120,14 +120,10 @@ impl AudioPipeline {
         let seg_thread = std::thread::Builder::new()
             .name("mic-segmenter".into())
             .spawn(move || {
-                let mut vad = voice_activity_detector::VoiceActivityDetector::builder()
-                    .sample_rate(16_000i64)
-                    .chunk_size(512usize)
-                    .build()
-                    .expect("Silero VAD init failed");
+                let vad = build_silero_vad().expect("Silero VAD init failed");
 
                 let mut segmenter = UtteranceSegmenter::new(
-                    move |frame: &[f32]| vad.predict(frame.iter().copied()),
+                    vad,
                     chunk_tx_mic,
                     AudioSource::Mic,
                     speech_threshold,

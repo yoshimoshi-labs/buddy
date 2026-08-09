@@ -129,16 +129,13 @@ impl FileTranscriber for WhisperFileTranscriber {
         // utterances, then transcribe them in phase 2. Progress therefore tracks the
         // slow transcription pass, not the driver's sample offset.
         let (chunk_tx, chunk_rx) = std::sync::mpsc::channel();
-        let mut vad = voice_activity_detector::VoiceActivityDetector::builder()
-            .sample_rate(SAMPLE_RATE as i64)
-            .chunk_size(512usize)
-            .build()
+        let vad = crate::audio::segmenter::build_silero_vad()
             .map_err(|e| format!("VAD init failed: {e}"))?;
 
         drive_file(
             path,
             AudioSource::Mic,
-            move |frame: &[f32]| vad.predict(frame.iter().copied()),
+            vad,
             chunk_tx,
             cancel,
             |_progress| {}, // driver-level progress is phase 1 only; see above
@@ -227,16 +224,18 @@ impl FileTranscriptionService {
             .collect()
     }
 
-    /// Queue `files` and start processing them sequentially on a worker thread.
-    /// `transcriber` supplies the decode/transcribe implementation (real Whisper
-    /// in production, a mock in tests). Fails if a batch is already running.
+    /// Queue `files` and start processing them sequentially on a worker thread,
+    /// returning the seeded queue so the caller can hydrate the UI without a
+    /// second status pull. `transcriber` supplies the decode/transcribe
+    /// implementation (real Whisper in production, a mock in tests). Fails if a
+    /// batch is already running.
     pub fn start_batch(
         &self,
         files: Vec<PathBuf>,
         output_dir: PathBuf,
         format: Format,
         transcriber: Arc<dyn FileTranscriber>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FileJobDto>, String> {
         // Claim the active flag atomically so two concurrent starts can't race.
         if self
             .active
@@ -254,6 +253,8 @@ impl FileTranscriptionService {
                 cancel: Arc::new(AtomicBool::new(false)),
             })
             .collect();
+        let dtos: Vec<FileJobDto> =
+            jobs.iter().enumerate().map(|(i, j)| j.to_dto(i)).collect();
         *self.jobs.lock().unwrap() = jobs;
 
         let store = Arc::clone(&self.store);
@@ -271,7 +272,7 @@ impl FileTranscriptionService {
                 self.active.store(false, Ordering::SeqCst);
                 e.to_string()
             })?;
-        Ok(())
+        Ok(dtos)
     }
 
     /// Request cancellation of a single queued or running file. The worker marks

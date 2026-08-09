@@ -12,6 +12,19 @@ const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE as usize * 8; // 8 s cap
 pub const DEFAULT_SPEECH_THRESHOLD: f32 = 0.5;
 pub const DEFAULT_SILENCE_ENDPOINT_MS: u32 = 500;
 
+/// Build the Silero VAD used by every segmenter site, wrapped as the per-frame
+/// score closure [`UtteranceSegmenter`] expects. Pins the one supported
+/// configuration (16 kHz, 512-sample frames) in a single place so the live and
+/// file paths can't drift.
+pub fn build_silero_vad(
+) -> Result<impl FnMut(&[f32]) -> f32, voice_activity_detector::Error> {
+    let mut vad = voice_activity_detector::VoiceActivityDetector::builder()
+        .sample_rate(SAMPLE_RATE as i64)
+        .chunk_size(FRAME_SIZE)
+        .build()?;
+    Ok(move |frame: &[f32]| vad.predict(frame.iter().copied()))
+}
+
 enum SegmenterState {
     Idle,
     InUtterance {

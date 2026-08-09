@@ -68,7 +68,7 @@ export const exportTranscript = () => invoke<string | null>('export_transcript')
 // ── File transcription ───────────────────────────────────────────────────────
 
 export const startFileBatch = (files: string[], outputDir: string, format: 'txt' | 'md') =>
-  invoke<void>('start_file_batch', { files, outputDir, format })
+  invoke<FileJobDto[]>('start_file_batch', { files, outputDir, format })
 export const cancelFileJob = (index: number) =>
   invoke<void>('cancel_file_job', { index })
 export const cancelFileBatch = () => invoke<void>('cancel_file_batch')

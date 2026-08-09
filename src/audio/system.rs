@@ -4,7 +4,7 @@ use std::thread;
 
 use ringbuf::{traits::*, HeapRb};
 
-use super::segmenter::UtteranceSegmenter;
+use super::segmenter::{build_silero_vad, UtteranceSegmenter};
 use super::{AudioSource, UtteranceChunk};
 
 const RING_CAPACITY: usize = 160_000; // ≥ 10 s at 16 kHz
@@ -115,14 +115,10 @@ pub fn start_system_segmenter(
     let handle = thread::Builder::new()
         .name("system-segmenter".into())
         .spawn(move || {
-            let mut vad = voice_activity_detector::VoiceActivityDetector::builder()
-                .sample_rate(16_000i64)
-                .chunk_size(512usize)
-                .build()
-                .expect("Silero VAD init failed");
+            let vad = build_silero_vad().expect("Silero VAD init failed");
 
             let mut segmenter = UtteranceSegmenter::new(
-                move |frame: &[f32]| vad.predict(frame.iter().copied()),
+                vad,
                 chunk_tx,
                 AudioSource::System,
                 speech_threshold,
