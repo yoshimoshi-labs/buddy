@@ -166,6 +166,7 @@ mod tests {
                 source: AudioSource::Mic,
                 samples: vec![0.0; 100],
                 pass: ChunkPass::Confirmed,
+                start_sample: None,
             })
             .unwrap();
 

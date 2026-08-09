@@ -283,6 +283,7 @@ mod tests {
             source: AudioSource::Mic,
             samples: vec![0.0; len],
             pass: ChunkPass::Preview,
+            start_sample: None,
         }
     }
 
@@ -292,6 +293,7 @@ mod tests {
             source: AudioSource::Mic,
             samples: vec![0.0; len],
             pass: ChunkPass::Confirmed,
+            start_sample: None,
         }
     }
 

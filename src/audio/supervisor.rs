@@ -200,6 +200,7 @@ mod tests {
             source: AudioSource::Mic,
             samples: vec![0.0; 64],
             pass: ChunkPass::Confirmed,
+            start_sample: None,
         }
     }
 

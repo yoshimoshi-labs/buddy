@@ -19,6 +19,7 @@ enum SegmenterState {
         audio_buf: Vec<f32>,
         silence_samples: usize,
         last_preview_sample: usize,
+        start_sample: u64,
     },
 }
 
@@ -29,6 +30,9 @@ pub struct UtteranceSegmenter<F> {
     state: SegmenterState,
     speech_threshold: f32,
     silence_endpoint_samples: usize,
+    /// Running count of samples processed across all frames. Used to stamp each utterance
+    /// with the sample offset where its speech began.
+    samples_seen: u64,
 }
 
 impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
@@ -47,6 +51,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
             state: SegmenterState::Idle,
             speech_threshold,
             silence_endpoint_samples,
+            samples_seen: 0,
         }
     }
 
@@ -55,6 +60,10 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
         debug_assert_eq!(frame.len(), FRAME_SIZE);
         let score = (&mut self.vad_score)(frame);
         let is_speech = score >= self.speech_threshold;
+
+        // Sample offset at the start of this frame, before it is accounted for.
+        let frame_start_sample = self.samples_seen;
+        self.samples_seen += FRAME_SIZE as u64;
 
         match &mut self.state {
             SegmenterState::Idle => {
@@ -66,6 +75,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                         audio_buf,
                         silence_samples: 0,
                         last_preview_sample: 0,
+                        start_sample: frame_start_sample,
                     };
                 }
                 // Silent frame in Idle: drop
@@ -75,6 +85,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                 audio_buf,
                 silence_samples,
                 last_preview_sample,
+                start_sample,
             } => {
                 audio_buf.extend_from_slice(frame);
 
@@ -94,6 +105,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                         source: self.source,
                         samples: audio_buf.clone(),
                         pass: ChunkPass::Preview,
+                        start_sample: Some(*start_sample),
                     });
                 }
 
@@ -104,12 +116,14 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                 if trailing_silence_hit || cap_hit {
                     let id = *utterance_id;
                     let samples = audio_buf.clone();
+                    let start = *start_sample;
                     self.state = SegmenterState::Idle;
                     let _ = self.chunk_tx.send(UtteranceChunk {
                         utterance_id: id,
                         source: self.source,
                         samples,
                         pass: ChunkPass::Confirmed,
+                        start_sample: Some(start),
                     });
                 }
             }
@@ -122,6 +136,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
         if let SegmenterState::InUtterance {
             utterance_id,
             audio_buf,
+            start_sample,
             ..
         } = old_state
         {
@@ -130,6 +145,7 @@ impl<F: FnMut(&[f32]) -> f32> UtteranceSegmenter<F> {
                 source: self.source,
                 samples: audio_buf,
                 pass: ChunkPass::Confirmed,
+                start_sample: Some(start_sample),
             });
         }
     }

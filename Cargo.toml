@@ -17,6 +17,7 @@ path = "src/bin/bench_moonshine.rs"
 
 [dependencies]
 cpal = "0.15"
+hound = "3"
 rubato = "3"
 ringbuf = "0.5"
 whisper-rs = { version = "0.16", features = ["metal"] }
