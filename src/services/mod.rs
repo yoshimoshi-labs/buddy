@@ -7,6 +7,7 @@
 //! [`RecordingService`] (never inside `App`), `App` is genuinely `Send + Sync`
 //! with no `unsafe`.
 
+pub mod file_transcription;
 pub mod models;
 pub mod plugin_runner;
 pub mod plugins;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use crate::session::SessionEvent;
 use crate::store::SessionStore;
 
+pub use file_transcription::{FileTranscriptionService, WhisperFileTranscriber};
 pub use models::{ModelService, ModelStateEntry, ModelUiState};
 pub use plugin_runner::{PluginRunner, RunRequest};
 pub use plugins::PluginService;
@@ -50,6 +52,7 @@ pub struct App {
     pub plugins: Arc<PluginService>,
     pub plugin_runner: PluginRunner,
     pub settings: Arc<SettingsService>,
+    pub file_transcription: Arc<FileTranscriptionService>,
     pub store: Arc<SessionStore>,
     /// Number of sessions recovered from crashed journals on startup.
     pub recovered_count: usize,
@@ -67,6 +70,10 @@ impl App {
         let recording = RecordingService::new(Arc::clone(&session));
         let plugins = Arc::new(PluginService::new(Arc::clone(&settings)));
         let plugin_runner = PluginRunner::new(Arc::clone(&plugins), Arc::clone(&session));
+        let file_transcription = Arc::new(FileTranscriptionService::new(
+            Arc::clone(&store),
+            Arc::clone(&sink),
+        ));
 
         Self {
             session,
@@ -75,6 +82,7 @@ impl App {
             plugins,
             plugin_runner,
             settings,
+            file_transcription,
             store,
             recovered_count,
             shutting_down: Arc::new(AtomicBool::new(false)),

@@ -516,6 +516,24 @@ impl From<&LLMThread> for ThreadDto {
     }
 }
 
+/// One file-transcription queue row, projected for the frontend. Mirrors the
+/// service's internal `FileJob`; `status` is the discriminant and the optional
+/// fields carry the payload for whichever status is active (`progress` for
+/// `running`, `output` for `done`, `error` for `failed`).
+#[derive(Debug, Clone, Serialize)]
+pub struct FileJobDto {
+    pub index: usize,
+    pub path: String,
+    pub name: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionSnapshotDto {
     pub id: String,
@@ -563,6 +581,11 @@ pub enum SessionEvent {
     StatusChanged { status: String },
     AudioStatus { status: String },
     SessionReplaced { session: SessionSnapshotDto },
+    /// A file-transcription queue row changed (queued → running → done/failed/
+    /// cancelled, or a progress tick). The frontend replaces the row at `index`.
+    FileJobUpdate { job: FileJobDto },
+    /// Every file in the batch reached a terminal status; the queue is idle.
+    FileBatchDone,
 }
 
 #[cfg(test)]
