@@ -3,15 +3,16 @@ import './TitleBar.css'
 
 interface Props {
   statusText: string
-  screen: 'transcript' | 'settings' | 'sessions' | 'onboarding'
+  screen: 'transcript' | 'settings' | 'sessions' | 'files' | 'onboarding'
   dark: boolean
   onToggleDark: () => void
   onGoSettings: () => void
   onGoTranscript: () => void
   onGoSessions: () => void
+  onGoFiles: () => void
 }
 
-export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoSettings, onGoTranscript, onGoSessions }: Props) {
+export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoSettings, onGoTranscript, onGoSessions, onGoFiles }: Props) {
   return (
     <div className="titlebar" data-tauri-drag-region>
       {/* Traffic light spacer — Tauri Overlay renders native buttons here */}
@@ -25,6 +26,9 @@ export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoS
       <div className="titlebar-spacer" />
 
       <div className="titlebar-actions">
+        {screen === 'transcript' && (
+          <button className="titlebar-btn" onClick={onGoFiles}>Files</button>
+        )}
         {screen === 'transcript' && (
           <button className="titlebar-btn" onClick={onGoSessions}>Sessions</button>
         )}
@@ -40,6 +44,9 @@ export default function TitleBar({ statusText, screen, dark, onToggleDark, onGoS
           <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onGoTranscript} title="Done"><Check size={15} /></button>
         )}
         {screen === 'settings' && (
+          <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onGoTranscript} title="Done"><Check size={15} /></button>
+        )}
+        {screen === 'files' && (
           <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onGoTranscript} title="Done"><Check size={15} /></button>
         )}
       </div>

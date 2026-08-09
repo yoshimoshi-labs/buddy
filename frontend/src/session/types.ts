@@ -44,6 +44,21 @@ export interface SessionSnapshot {
   threads: ThreadDto[]
 }
 
+export type FileJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+/** One file-transcription queue row (mirror of the backend `FileJobDto`). The
+ * optional fields carry the payload for whichever status is active: `progress`
+ * (0–1) while running, `output` path when done, `error` message when failed. */
+export interface FileJobDto {
+  index: number
+  path: string
+  name: string
+  status: FileJobStatus
+  progress?: number
+  output?: string
+  error?: string
+}
+
 export type SessionEvent =
   /** In-place update, or append-at-end when the id is new (transcript upserts). */
   | { kind: 'item-upserted'; item: ItemDto }
@@ -63,6 +78,10 @@ export type SessionEvent =
   | { kind: 'status-changed'; status: string }
   | { kind: 'audio-status'; status: string }
   | { kind: 'session-replaced'; session: SessionSnapshot }
+  /** A file-transcription queue row changed; replace the row at `job.index`. */
+  | { kind: 'file-job-update'; job: FileJobDto }
+  /** Every file in the batch reached a terminal status; the queue is idle. */
+  | { kind: 'file-batch-done' }
 
 export interface SessionMeta {
   id: string

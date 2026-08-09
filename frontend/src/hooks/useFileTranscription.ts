@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useState } from 'react'
+import * as backend from '../lib/backend'
+import type { FileJobDto } from '../session/types'
+
+export interface FileTranscription {
+  /** The batch queue, one row per file, indexed by `job.index`. */
+  jobs: FileJobDto[]
+  /** Whether a batch is currently in flight (used for mutual exclusion with
+   * live recording). Derived from the queue: true while any row is queued or
+   * running. */
+  active: boolean
+  startBatch: (files: string[], outputDir: string, format: 'txt' | 'md') => Promise<void>
+  cancelJob: (index: number) => void
+  cancelBatch: () => void
+}
+
+/**
+ * Owns the file-transcription queue. Hydrates from `file_batch_status` on mount
+ * and stays live off the shared `session-event` stream (`file-job-update` /
+ * `file-batch-done`) — the frontend never polls.
+ *
+ * Instantiated once at the app root so both the File Transcribe screen and the
+ * record screen can see `active` for the mutual-exclusion guard.
+ */
+export function useFileTranscription(): FileTranscription {
+  const [jobs, setJobs] = useState<FileJobDto[]>([])
+
+  useEffect(() => {
+    backend.fileBatchStatus()
+      .then(setJobs)
+      .catch(e => console.error('file_batch_status failed:', e))
+
+    const unlisten = backend.onSessionEvent(ev => {
+      if (ev.kind === 'file-job-update') {
+        setJobs(prev => {
+          const next = prev.slice()
+          const i = ev.job.index
+          // Grow the array if an update arrives before hydration filled it in.
+          while (next.length <= i) {
+            next.push({ index: next.length, path: '', name: '', status: 'queued' })
+          }
+          next[i] = ev.job
+          return next
+        })
+      }
+      // `file-batch-done` needs no handling: every row is terminal by then, so
+      // `active` derives to false on its own.
+    })
+
+    return () => {
+      unlisten.then(u => u())
+    }
+  }, [])
+
+  const startBatch = useCallback(
+    async (files: string[], outputDir: string, format: 'txt' | 'md') => {
+      // The service seeds the queue but doesn't emit per-row `queued` events, so
+      // hydrate the initial rows explicitly; live changes then arrive as events.
+      await backend.startFileBatch(files, outputDir, format)
+      const rows = await backend.fileBatchStatus()
+      setJobs(rows)
+    },
+    [],
+  )
+
+  const cancelJob = useCallback((index: number) => {
+    backend.cancelFileJob(index).catch(e => console.error('cancel_file_job failed:', e))
+  }, [])
+
+  const cancelBatch = useCallback(() => {
+    backend.cancelFileBatch().catch(e => console.error('cancel_file_batch failed:', e))
+  }, [])
+
+  const active = jobs.some(j => j.status === 'queued' || j.status === 'running')
+
+  return { jobs, active, startBatch, cancelJob, cancelBatch }
+}

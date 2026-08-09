@@ -204,6 +204,20 @@
   filter: brightness(1.06);
 }
 
+.ctrl-start-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+.transcript-blocked-note {
+  font-size: 12.5px;
+  margin: 0;
+  color: var(--warning);
+  max-width: 280px;
+  text-align: center;
+}
+
 .ctrl-dot {
   width: 12px;
   height: 12px;

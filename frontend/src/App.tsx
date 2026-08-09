@@ -6,11 +6,13 @@ import Toast from './components/Toast'
 import Transcript from './screens/Transcript'
 import Settings from './screens/Settings'
 import Sessions from './screens/Sessions'
+import FileTranscribe from './screens/FileTranscribe'
 import Onboarding from './modals/Onboarding'
+import { useFileTranscription } from './hooks/useFileTranscription'
 import type { RecordingPhase } from './session/types'
 import './App.css'
 
-type Screen = 'transcript' | 'settings' | 'sessions'
+type Screen = 'transcript' | 'settings' | 'sessions' | 'files'
 
 const STATUS_TEXT: Record<RecordingPhase, string> = {
   idle: 'Ready',
@@ -28,6 +30,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [wordCount, setWordCount] = useState(0)
   const onboardingDecided = useRef(false)
+  const fileTx = useFileTranscription()
 
   // Reveal the app immediately; onboarding is decided once settings arrive.
   useEffect(() => { setScreen('transcript') }, [])
@@ -68,17 +71,30 @@ export default function App() {
         onGoSettings={() => setScreen('settings')}
         onGoTranscript={() => setScreen('transcript')}
         onGoSessions={() => setScreen('sessions')}
+        onGoFiles={() => setScreen('files')}
       />
 
       <div className="app-content">
         <div style={{ display: screen === 'transcript' ? 'contents' : 'none' }}>
-          <Transcript onToast={showToast} onPhaseChange={setRecordingPhase} onWordCountChange={setWordCount} />
+          <Transcript
+            onToast={showToast}
+            onPhaseChange={setRecordingPhase}
+            onWordCountChange={setWordCount}
+            recordingBlocked={fileTx.active}
+          />
         </div>
         <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
           <Settings onToast={showToast} />
         </div>
         {screen === 'sessions' && (
           <Sessions onToast={showToast} onRestore={() => setScreen('transcript')} />
+        )}
+        {screen === 'files' && (
+          <FileTranscribe
+            onToast={showToast}
+            files={fileTx}
+            recordingActive={recordingPhase !== 'idle'}
+          />
         )}
       </div>
 

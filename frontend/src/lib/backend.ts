@@ -6,8 +6,9 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { open } from '@tauri-apps/plugin-dialog'
 import type { PluginConfig } from '../plugins/types'
-import type { SessionEvent, SessionSnapshot, SessionMeta } from '../session/types'
+import type { SessionEvent, SessionSnapshot, SessionMeta, FileJobDto } from '../session/types'
 import type {
   SettingsData,
   ModelStateEntry,
@@ -63,6 +64,33 @@ export const restoreSession = (id: string) => invoke<void>('restore_session', { 
 export const exportSession = (id: string) =>
   invoke<string | null>('export_session', { id })
 export const exportTranscript = () => invoke<string | null>('export_transcript')
+
+// ── File transcription ───────────────────────────────────────────────────────
+
+export const startFileBatch = (files: string[], outputDir: string, format: 'txt' | 'md') =>
+  invoke<void>('start_file_batch', { files, outputDir, format })
+export const cancelFileJob = (index: number) =>
+  invoke<void>('cancel_file_job', { index })
+export const cancelFileBatch = () => invoke<void>('cancel_file_batch')
+export const fileBatchStatus = () => invoke<FileJobDto[]>('file_batch_status')
+
+/** Native multi-select open dialog filtered to `.wav`. Returns absolute paths
+ * (empty if the user cancelled). */
+export async function pickWavFiles(): Promise<string[]> {
+  const result = await open({
+    multiple: true,
+    filters: [{ name: 'WAV audio', extensions: ['wav'] }],
+  })
+  if (result === null) return []
+  return Array.isArray(result) ? result : [result]
+}
+
+/** Native folder picker for the export output directory (`null` if cancelled). */
+export async function pickOutputDir(): Promise<string | null> {
+  const result = await open({ directory: true, multiple: false })
+  if (result === null) return null
+  return Array.isArray(result) ? (result[0] ?? null) : result
+}
 
 // ── Settings ───────────────────────────────────────────────────────────────
 

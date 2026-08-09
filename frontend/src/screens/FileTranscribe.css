@@ -1,0 +1,384 @@
+.files-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--content);
+  overflow: hidden;
+}
+
+.files-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+  gap: 12px;
+}
+
+/* ─── notes ──────────────────────────────────────────────────────────────── */
+
+.files-note {
+  font-size: 12.5px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--subtext);
+}
+
+.files-note--warn {
+  border-color: var(--warning);
+  color: var(--warning);
+  background: transparent;
+}
+
+/* ─── config card ────────────────────────────────────────────────────────── */
+
+.files-config {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.files-config-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.files-config-spacer {
+  flex: 1;
+}
+
+.files-config-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.files-config-hint {
+  font-size: 12px;
+  color: var(--subtext);
+  min-width: 0;
+}
+
+.files-config-hint--path {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+/* ─── buttons ────────────────────────────────────────────────────────────── */
+
+.files-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.1s ease;
+  flex-shrink: 0;
+}
+
+.files-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.files-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.files-btn--accent {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+.files-btn--accent:hover:not(:disabled) {
+  filter: brightness(1.07);
+  background: var(--accent);
+}
+
+.files-btn--danger {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: transparent;
+}
+
+.files-btn--danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.files-btn--sm {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+/* ─── format toggle ──────────────────────────────────────────────────────── */
+
+.files-format-toggle {
+  display: inline-flex;
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.files-format-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border: none;
+  background: var(--field);
+  color: var(--subtext);
+  cursor: pointer;
+}
+
+.files-format-btn:disabled {
+  cursor: not-allowed;
+}
+
+.files-format-btn--active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ─── staged files ───────────────────────────────────────────────────────── */
+
+.files-staged {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.files-staged-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 6px;
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.files-staged-icon {
+  color: var(--subtext);
+  flex-shrink: 0;
+}
+
+.files-staged-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-staged-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--subtext);
+  cursor: pointer;
+  padding: 1px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.files-staged-remove:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.files-staged-remove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ─── queue ──────────────────────────────────────────────────────────────── */
+
+.files-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.files-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.files-queue-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--subtext);
+}
+
+.files-row {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.files-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.files-row-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.files-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-row-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--subtext);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.files-row-cancel:hover {
+  background: var(--danger-hover);
+  color: var(--danger);
+}
+
+.files-row-sub {
+  font-size: 11.5px;
+  color: var(--subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-row-sub--link {
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--subtext);
+  cursor: pointer;
+  padding: 0;
+  max-width: 100%;
+}
+
+.files-row-sub--link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.files-row-sub--error {
+  color: var(--danger);
+  white-space: normal;
+}
+
+/* ─── progress bar ───────────────────────────────────────────────────────── */
+
+.files-progress {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--field);
+  overflow: hidden;
+}
+
+.files-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+/* ─── status chips ───────────────────────────────────────────────────────── */
+
+.files-chip {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.files-chip--queued {
+  background: var(--field);
+  color: var(--subtext);
+}
+
+.files-chip--running {
+  background: rgba(142, 90, 230, 0.14);
+  color: var(--accent);
+}
+
+.files-chip--done {
+  background: rgba(52, 199, 89, 0.16);
+  color: var(--success);
+}
+
+.files-chip--failed {
+  background: var(--danger-hover);
+  color: var(--danger);
+}
+
+.files-chip--cancelled {
+  background: var(--field);
+  color: var(--subtext);
+}
+
+/* ─── empty ──────────────────────────────────────────────────────────────── */
+
+.files-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--subtext);
+  font-size: 13px;
+  padding: 24px;
+}

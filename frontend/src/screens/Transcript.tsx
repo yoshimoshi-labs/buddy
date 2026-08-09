@@ -13,6 +13,9 @@ interface Props {
   onToast: (msg: string) => void
   onPhaseChange?: (p: RecordingPhase) => void
   onWordCountChange?: (n: number) => void
+  /** True while a file-transcription batch is running — recording is blocked
+   * (§8 mutual exclusion). */
+  recordingBlocked?: boolean
 }
 
 /** An index selection over `items`, plus the joined text. */
@@ -22,7 +25,7 @@ interface Selection {
   text: string
 }
 
-export default function Transcript({ onToast, onPhaseChange, onWordCountChange }: Props) {
+export default function Transcript({ onToast, onPhaseChange, onWordCountChange, recordingBlocked = false }: Props) {
   const { settings } = useSettings()
   const variant = settings?.transcript_variant ?? 'toolbar'
   const allowEditing = settings?.allow_editing ?? false
@@ -280,6 +283,10 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
   }
 
   async function handleStart() {
+    if (recordingBlocked) {
+      onToast('Finish file transcription before recording.')
+      return
+    }
     try {
       await startRecording()
     } catch (e) {
@@ -337,10 +344,15 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
                 <div className="transcript-mic-stand" />
               </div>
               <p className="transcript-empty-text">Press Start and speak into your microphone.</p>
-              <button className="ctrl-start-pill" onClick={handleStart}>
+              <button className="ctrl-start-pill" onClick={handleStart} disabled={recordingBlocked}>
                 <span className="ctrl-dot" />
                 Start
               </button>
+              {recordingBlocked && (
+                <p className="transcript-blocked-note">
+                  A file transcription batch is running. Finish it before recording.
+                </p>
+              )}
             </div>
           )}
 
@@ -464,7 +476,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange }
             </button>
           )}
           {!isLive && !isPaused && (
-            <button className="ctrl-start-pill" onClick={handleStart}>
+            <button className="ctrl-start-pill" onClick={handleStart} disabled={recordingBlocked} title={recordingBlocked ? 'A file transcription batch is running' : undefined}>
               <span className="ctrl-dot" />
               Start
             </button>
