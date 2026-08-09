@@ -6,6 +6,8 @@ use uuid::Uuid;
 pub enum Speaker {
     You,
     Them,
+    /// A single-source file transcription — rendered with no speaker prefix.
+    File,
 }
 
 impl std::fmt::Display for Speaker {
@@ -13,6 +15,7 @@ impl std::fmt::Display for Speaker {
         match self {
             Speaker::You => write!(f, "You"),
             Speaker::Them => write!(f, "Them"),
+            Speaker::File => write!(f, "File"),
         }
     }
 }
@@ -30,12 +33,44 @@ pub struct TranscriptEntry {
     pub text: String,
     pub state: EntryState,
     pub timestamp: std::time::SystemTime,
+    /// Position of this utterance's speech start relative to the beginning of
+    /// the source audio file, in milliseconds. `Some` for file transcriptions,
+    /// `None` for live sources (which render the wall-clock `timestamp`).
+    /// Serde `default` + `skip_serializing_if` keep pre-change journals /
+    /// `session.json` deserializing unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_offset_ms: Option<u64>,
 }
 
-/// Format a `TranscriptEntry` into the on-disk line: `[HH:MM:SS] Speaker: text\n`.
+/// Render a source-audio offset in milliseconds as `m:ss` (or `h:mm:ss` once the
+/// offset reaches one hour).
+pub fn format_offset(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let secs = total_secs % 60;
+    let mins = (total_secs / 60) % 60;
+    let hours = total_secs / 3600;
+    if hours > 0 {
+        format!("{hours}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins}:{secs:02}")
+    }
+}
+
+/// Format a `TranscriptEntry` into the on-disk line. Live entries render as
+/// `[HH:MM:SS] Speaker: text\n`; file entries (`source_offset_ms` set,
+/// `Speaker::File`) render as `[m:ss] text\n` with no speaker prefix.
 pub fn format_line(entry: &TranscriptEntry) -> String {
-    let dt: DateTime<Local> = entry.timestamp.into();
-    format!("[{}] {}: {}\n", dt.format("%H:%M:%S"), entry.speaker, entry.text)
+    let stamp = match entry.source_offset_ms {
+        Some(ms) => format_offset(ms),
+        None => {
+            let dt: DateTime<Local> = entry.timestamp.into();
+            dt.format("%H:%M:%S").to_string()
+        }
+    };
+    match entry.speaker {
+        Speaker::File => format!("[{}] {}\n", stamp, entry.text),
+        speaker => format!("[{}] {}: {}\n", stamp, speaker, entry.text),
+    }
 }
 
 /// Write transcript text to a timestamped file in `~/Documents/Buddy/`.
@@ -74,6 +109,7 @@ mod tests {
             text: "hello world".to_string(),
             state: EntryState::Confirmed,
             timestamp: ts,
+            source_offset_ms: None,
         };
         let line = format_line(&entry);
         assert!(line.starts_with('['), "must start with '['");
@@ -86,5 +122,46 @@ mod tests {
         for part in &parts {
             assert_eq!(part.len(), 2, "each time component must be 2 digits");
         }
+    }
+
+    #[test]
+    fn format_offset_renders_m_ss_then_h_mm_ss() {
+        assert_eq!(format_offset(0), "0:00");
+        assert_eq!(format_offset(3_000), "0:03");
+        assert_eq!(format_offset(63_000), "1:03");
+        assert_eq!(format_offset(599_000), "9:59");
+        // 1h 2m 5s
+        assert_eq!(format_offset(3_725_000), "1:02:05");
+    }
+
+    #[test]
+    fn format_line_file_entry_has_offset_and_no_prefix() {
+        let entry = TranscriptEntry {
+            utterance_id: Uuid::new_v4(),
+            speaker: Speaker::File,
+            text: "hello world".to_string(),
+            state: EntryState::Confirmed,
+            timestamp: std::time::SystemTime::now(),
+            source_offset_ms: Some(63_000),
+        };
+        assert_eq!(format_line(&entry), "[1:03] hello world\n");
+    }
+
+    #[test]
+    fn deserialize_pre_change_journal_line_defaults_offset_to_none() {
+        // A journal line written before `source_offset_ms` existed.
+        let json = r#"{
+            "utterance_id": "550e8400-e29b-41d4-a716-446655440000",
+            "speaker": "You",
+            "text": "legacy line",
+            "state": "Confirmed",
+            "timestamp": { "secs_since_epoch": 1705328121, "nanos_since_epoch": 0 }
+        }"#;
+        let entry: TranscriptEntry = serde_json::from_str(json).expect("legacy line must parse");
+        assert_eq!(entry.source_offset_ms, None);
+        assert_eq!(entry.text, "legacy line");
+        // And a `None` offset is omitted on re-serialization (skip_serializing_if).
+        let round = serde_json::to_string(&entry).unwrap();
+        assert!(!round.contains("source_offset_ms"), "None offset must not serialize");
     }
 }

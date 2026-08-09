@@ -357,6 +357,7 @@ mod tests {
             text: text.to_string(),
             state: EntryState::Confirmed,
             timestamp: SystemTime::now(),
+            source_offset_ms: None,
         }
     }
 
@@ -367,6 +368,7 @@ mod tests {
             text: text.to_string(),
             state: EntryState::Provisional,
             timestamp: SystemTime::now(),
+            source_offset_ms: None,
         }
     }
 

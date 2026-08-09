@@ -155,6 +155,7 @@ mod tests {
                     text,
                     state: EntryState::Confirmed,
                     timestamp: std::time::SystemTime::now(),
+                    source_offset_ms: None,
                 });
             }
         });

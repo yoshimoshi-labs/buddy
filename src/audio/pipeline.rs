@@ -80,6 +80,7 @@ fn transcribe_chunk(
         text,
         state,
         timestamp: std::time::SystemTime::now(),
+        source_offset_ms: None,
     }
 }
 
@@ -398,6 +399,7 @@ mod tests {
                     text,
                     state: EntryState::Confirmed,
                     timestamp: std::time::SystemTime::now(),
+                    source_offset_ms: None,
                 });
             }
         });

@@ -390,7 +390,7 @@ fn render_md(session: &Session) -> String {
     let mut out = format!("# {}\n\n", session.title);
     for item in &session.items {
         match item {
-            Item::Transcript(e) => out.push_str(&format!("**{}:** {}\n\n", e.speaker, e.text)),
+            Item::Transcript(e) => out.push_str(&render_md_entry(e)),
             Item::Note(n) if !n.text.is_empty() => {
                 out.push_str(&format!("> {}\n\n", n.text));
             }
@@ -398,6 +398,18 @@ fn render_md(session: &Session) -> String {
         }
     }
     out
+}
+
+/// Render one transcript entry as a Markdown paragraph. File entries
+/// (`source_offset_ms` set, `Speaker::File`) render as `[m:ss] text` with no
+/// speaker prefix; live entries keep the `**Speaker:** text` form.
+fn render_md_entry(e: &TranscriptEntry) -> String {
+    use crate::transcript::{format_offset, Speaker};
+    match (e.source_offset_ms, e.speaker) {
+        (Some(ms), Speaker::File) => format!("[{}] {}\n\n", format_offset(ms), e.text),
+        (Some(ms), speaker) => format!("[{}] **{}:** {}\n\n", format_offset(ms), speaker, e.text),
+        (None, speaker) => format!("**{}:** {}\n\n", speaker, e.text),
+    }
 }
 
 // ─── wire DTOs & events ────────────────────────────────────────────────────
@@ -565,6 +577,7 @@ mod tests {
             text: text.to_string(),
             state,
             timestamp: SystemTime::now(),
+            source_offset_ms: None,
         }
     }
 
@@ -827,6 +840,18 @@ mod tests {
             text: text.to_string(),
             state: EntryState::Confirmed,
             timestamp: UNIX_EPOCH + Duration::from_secs(1_705_328_121),
+            source_offset_ms: None,
+        }
+    }
+
+    fn file_entry(text: &str, offset_ms: u64) -> TranscriptEntry {
+        TranscriptEntry {
+            utterance_id: Uuid::new_v4(),
+            speaker: Speaker::File,
+            text: text.to_string(),
+            state: EntryState::Confirmed,
+            timestamp: SystemTime::now(),
+            source_offset_ms: Some(offset_ms),
         }
     }
 
@@ -875,5 +900,37 @@ mod tests {
     fn render_txt_empty_session_is_empty() {
         let s = Session::new();
         assert_eq!(render(&s, Format::Txt), "");
+    }
+
+    #[test]
+    fn render_txt_file_mode_uses_offset_and_no_prefix() {
+        let mut s = Session::new();
+        s.items.push(Item::Transcript(file_entry("first line", 0)));
+        s.items.push(Item::Transcript(file_entry("second line", 63_000)));
+        s.items.push(Item::Transcript(file_entry("late line", 3_725_000)));
+
+        let out = render(&s, Format::Txt);
+        assert_eq!(
+            out,
+            "[0:00] first line\n\
+             [1:03] second line\n\
+             [1:02:05] late line\n"
+        );
+    }
+
+    #[test]
+    fn render_md_file_mode_uses_offset_and_no_prefix() {
+        let mut s = Session::new();
+        s.title = "Recording.wav".into();
+        s.items.push(Item::Transcript(file_entry("first line", 0)));
+        s.items.push(Item::Transcript(file_entry("second line", 63_000)));
+
+        let out = render(&s, Format::Md);
+        assert_eq!(
+            out,
+            "# Recording.wav\n\n\
+             [0:00] first line\n\n\
+             [1:03] second line\n\n"
+        );
     }
 }
