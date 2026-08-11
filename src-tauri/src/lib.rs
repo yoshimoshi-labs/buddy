@@ -78,6 +78,8 @@ pub fn run() {
             cancel_file_job,
             cancel_file_batch,
             file_batch_status,
+            get_folder_watch,
+            set_folder_watch,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash
@@ -86,6 +88,8 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { .. } => {
                 let app = window.state::<App>();
                 app.shutting_down.store(true, Ordering::SeqCst);
+                // Stop the watcher's worker thread and abort any in-flight file.
+                app.folder_watch.stop();
 
                 // Render before stopping, matching the prior close behavior.
                 let settings = app.settings.get();

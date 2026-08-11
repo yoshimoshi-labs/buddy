@@ -14,6 +14,25 @@ pub struct CustomWhisperConfig {
     pub size_hint: Option<String>,
 }
 
+/// Persisted configuration for the watched-folder transcription feature. When
+/// `enabled` and both directories are set, the `FolderWatchService` recursively
+/// scans `input`, transcribes new/stable media files, and writes each transcript
+/// to the mirrored path under `output`. `format` is the export format string
+/// (`"txt"` / `"md"`), matching the file-batch command's wire format.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderWatchConfig {
+    pub input: String,
+    pub output: String,
+    #[serde(default = "default_watch_format")]
+    pub format: String,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+fn default_watch_format() -> String {
+    "txt".to_string()
+}
+
 /// Legacy marker: pre-registry settings stored `confirmed_engine = "CustomWhisper"`.
 /// `normalize()` resolves it to the first custom model's real id.
 const LEGACY_CUSTOM_SENTINEL: &str = "CustomWhisper";
@@ -132,6 +151,9 @@ pub struct Settings {
     /// Ignored by Whisper.
     #[serde(default)]
     pub transcription_glossary: Vec<String>,
+    /// Watched-folder transcription config. `None` until the user configures it.
+    #[serde(default)]
+    pub folder_watch: Option<FolderWatchConfig>,
 }
 
 fn default_plugin_render() -> String {
@@ -193,6 +215,7 @@ impl Default for Settings {
             fast_results: false,
             apple_min_confidence: 0.0,
             transcription_glossary: Vec::new(),
+            folder_watch: None,
         }
     }
 }
@@ -262,6 +285,14 @@ fn migrate_api_keys_to_keychain(settings: &mut Settings) {
 pub fn save(settings: &Settings) -> Result<()> {
     confy::store(APP_NAME, CONFIG_NAME, settings)?;
     Ok(())
+}
+
+/// The directory confy stores this app's config in — the home for sidecar state
+/// files (e.g. the folder-watch processed-set) that live next to `settings.toml`.
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    confy::get_configuration_file_path(APP_NAME, CONFIG_NAME)
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
 /// Reads `use_keychain` from the on-disk config. Falls back to `false` on error.

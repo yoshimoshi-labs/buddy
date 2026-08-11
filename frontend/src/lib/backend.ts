@@ -8,7 +8,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open, confirm } from '@tauri-apps/plugin-dialog'
 import type { PluginConfig } from '../plugins/types'
-import type { SessionEvent, SessionSnapshot, SessionMeta, FileJobDto } from '../session/types'
+import type {
+  SessionEvent,
+  SessionSnapshot,
+  SessionMeta,
+  FileJobDto,
+  FolderWatchDto,
+} from '../session/types'
 import type {
   SettingsData,
   ModelStateEntry,
@@ -97,6 +103,19 @@ export async function pickOutputDir(): Promise<string | null> {
   if (result === null) return null
   return Array.isArray(result) ? (result[0] ?? null) : result
 }
+
+/** Native folder picker for a watched directory (`null` if cancelled). */
+export const pickFolder = pickOutputDir
+
+// ── Folder watch ─────────────────────────────────────────────────────────────
+
+export const getFolderWatch = () => invoke<FolderWatchDto>('get_folder_watch')
+export const setFolderWatch = (
+  input: string,
+  output: string,
+  format: 'txt' | 'md',
+  enabled: boolean,
+) => invoke<void>('set_folder_watch', { input, output, format, enabled })
 
 // ── Settings ───────────────────────────────────────────────────────────────
 

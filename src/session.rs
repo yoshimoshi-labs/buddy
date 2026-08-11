@@ -580,6 +580,38 @@ pub struct FileJobDto {
     pub error: Option<String>,
 }
 
+/// One entry in the watched-folder activity log, projected for the frontend.
+/// Mirrors [`FileJobDto`] but keyed by source `path` (the watcher has no stable
+/// queue index — files arrive over time). `status` is `queued` | `running` |
+/// `done` | `failed`; the optional fields carry the payload for the active
+/// status (`progress` for `running`, `output` for `done`, `error` for `failed`).
+#[derive(Debug, Clone, Serialize)]
+pub struct WatchEntryDto {
+    pub path: String,
+    pub name: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The watched-folder state, for initial UI hydration. Live changes to
+/// `entries` arrive as [`SessionEvent::WatchEntryUpdate`].
+#[derive(Debug, Clone, Serialize)]
+pub struct FolderWatchDto {
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    pub format: String,
+    /// Most-recent-first activity log (bounded).
+    pub entries: Vec<WatchEntryDto>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionSnapshotDto {
     pub id: String,
@@ -632,6 +664,9 @@ pub enum SessionEvent {
     FileJobUpdate { job: FileJobDto },
     /// Every file in the batch reached a terminal status; the queue is idle.
     FileBatchDone,
+    /// A watched-folder activity-log entry changed (a file was picked up,
+    /// progressed, or finished). The frontend upserts it into the log by `path`.
+    WatchEntryUpdate { entry: WatchEntryDto },
 }
 
 #[cfg(test)]

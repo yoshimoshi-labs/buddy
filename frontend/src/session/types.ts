@@ -59,6 +59,29 @@ export interface FileJobDto {
   error?: string
 }
 
+export type WatchEntryStatus = 'queued' | 'running' | 'done' | 'failed'
+
+/** One watched-folder activity-log entry (mirror of the backend
+ * `WatchEntryDto`). Keyed by source `path`; optional fields carry the payload
+ * for the active status (`progress` running, `output` done, `error` failed). */
+export interface WatchEntryDto {
+  path: string
+  name: string
+  status: WatchEntryStatus
+  progress?: number
+  output?: string
+  error?: string
+}
+
+/** The watched-folder state (mirror of the backend `FolderWatchDto`). */
+export interface FolderWatchDto {
+  enabled: boolean
+  input?: string
+  output?: string
+  format: 'txt' | 'md'
+  entries: WatchEntryDto[]
+}
+
 export type SessionEvent =
   /** In-place update, or append-at-end when the id is new (transcript upserts). */
   | { kind: 'item-upserted'; item: ItemDto }
@@ -82,6 +105,8 @@ export type SessionEvent =
   | { kind: 'file-job-update'; job: FileJobDto }
   /** Every file in the batch reached a terminal status; the queue is idle. */
   | { kind: 'file-batch-done' }
+  /** A watched-folder activity-log entry changed; upsert it by `entry.path`. */
+  | { kind: 'watch-entry-update'; entry: WatchEntryDto }
 
 export interface SessionMeta {
   id: string

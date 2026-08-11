@@ -9,6 +9,7 @@ import Sessions from './screens/Sessions'
 import FileTranscribe from './screens/FileTranscribe'
 import Onboarding from './modals/Onboarding'
 import { useFileTranscription } from './hooks/useFileTranscription'
+import { useFolderWatch } from './hooks/useFolderWatch'
 import type { RecordingPhase } from './session/types'
 import './App.css'
 
@@ -35,6 +36,7 @@ export default function App() {
   const [wordCount, setWordCount] = useState(0)
   const onboardingDecided = useRef(false)
   const fileTx = useFileTranscription()
+  const folderWatch = useFolderWatch()
 
   // Reveal the app immediately; onboarding is decided once settings arrive.
   useEffect(() => { setView('home') }, [])
@@ -97,6 +99,7 @@ export default function App() {
                 <FileTranscribe
                   onToast={showToast}
                   files={fileTx}
+                  watch={folderWatch}
                   recordingActive={recordingPhase !== 'idle'}
                 />
               </div>

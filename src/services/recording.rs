@@ -6,6 +6,7 @@
 //! to the thread over a control channel and get a reply for the operations that
 //! can fail (start) or must complete before returning (stop).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +43,10 @@ struct Flags {
 pub struct RecordingService {
     cmd_tx: Mutex<Sender<Command>>,
     flags: Mutex<Flags>,
+    /// Mirrors `flags.recording` as a lock-free flag other services can poll
+    /// without taking the flags mutex — the folder watcher reads it to defer its
+    /// own heavy transcription while a live session holds the engine.
+    active: Arc<AtomicBool>,
 }
 
 impl RecordingService {
@@ -52,11 +57,21 @@ impl RecordingService {
             .name("recording-service".into())
             .spawn(move || pipeline_loop(cmd_rx, session))
             .expect("spawn recording-service thread");
-        Self { cmd_tx: Mutex::new(cmd_tx), flags: Mutex::new(Flags::default()) }
+        Self {
+            cmd_tx: Mutex::new(cmd_tx),
+            flags: Mutex::new(Flags::default()),
+            active: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn is_recording(&self) -> bool {
         self.flags.lock().unwrap().recording
+    }
+
+    /// A shared handle to the lock-free "recording active" flag, for services
+    /// (e.g. the folder watcher) that need to poll it from another thread.
+    pub fn active_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.active)
     }
 
     /// Start a live session. Engine selection (`settings.transcription_engine`)
@@ -80,6 +95,7 @@ impl RecordingService {
         let mut flags = self.flags.lock().unwrap();
         flags.recording = true;
         flags.paused = false;
+        self.active.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -117,6 +133,7 @@ impl RecordingService {
             }
             flags.recording = false;
             flags.paused = false;
+            self.active.store(false, Ordering::SeqCst);
         }
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send(Command::Stop { reply: reply_tx })?;

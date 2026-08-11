@@ -567,16 +567,74 @@ fn process_file(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "transcript".to_string());
+    let output = output_dir.join(format!("{stem}.{}", format_ext(format)));
+
+    let mut on_progress =
+        |p: f32| set_status(sink, shared, index, JobStatus::Running { progress: p });
+    let status = match transcribe_to_file(
+        store,
+        transcriber,
+        path,
+        &output,
+        format,
+        cancel,
+        &mut on_progress,
+    ) {
+        TranscribeOutcome::Done(output) => JobStatus::Done { output },
+        TranscribeOutcome::Cancelled => JobStatus::Cancelled,
+        TranscribeOutcome::Failed(message) => JobStatus::Failed { message },
+    };
+    set_status(sink, shared, index, status);
+}
+
+/// The file extension for an export [`Format`].
+pub fn format_ext(format: Format) -> &'static str {
+    match format {
+        Format::Txt => "txt",
+        Format::Md => "md",
+    }
+}
+
+/// Outcome of transcribing one file to disk via [`transcribe_to_file`].
+pub enum TranscribeOutcome {
+    /// Transcript rendered and written to this path.
+    Done(PathBuf),
+    /// Cancelled before completion; the partial session was discarded.
+    Cancelled,
+    /// Decode/transcribe/write failed; the partial session was discarded.
+    Failed(String),
+}
+
+/// Transcribe one `path` into a fresh persisted [`Session`] and render it to
+/// `output`, creating `output`'s parent directories if missing. Shared by the
+/// batch worker and the folder watcher, so the "session per file → journal →
+/// render → export" write path lives in exactly one place.
+///
+/// `on_progress` receives fractional progress in `[0.0, 1.0]`. On cancellation
+/// or failure the partial session is deleted and no file is written — the
+/// caller only has to map the returned [`TranscribeOutcome`] to its own UI state.
+pub fn transcribe_to_file(
+    store: &SessionStore,
+    transcriber: &dyn FileTranscriber,
+    path: &Path,
+    output: &Path,
+    format: Format,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(f32),
+) -> TranscribeOutcome {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "transcript".to_string());
 
     // Fresh persisted session, built through the store's journaling write path.
     let mut sess = Session::new();
-    sess.title = stem.clone();
+    sess.title = stem;
     let session_id = sess.id.to_string();
     let handle = store.create_handle(&sess).ok();
 
-    // Run the transcriber, funnelling each utterance into the session and each
-    // progress tick onto the event stream. Scoped so the closures' borrows of
-    // `sess`/`handle` end before we render below.
+    // Run the transcriber, funnelling each utterance into the session. Scoped so
+    // the closure's borrows of `sess`/`handle` end before we render below.
     let result = {
         let mut on_entry = |entry: TranscriptEntry| {
             let mutation = Mutation::UpsertTranscript(entry);
@@ -585,47 +643,38 @@ fn process_file(
             }
             session::apply(&mut sess, mutation);
         };
-        let mut on_progress = |p: f32| {
-            set_status(sink, shared, index, JobStatus::Running { progress: p });
-        };
-        transcriber.run(path, cancel, &mut on_progress, &mut on_entry)
+        transcriber.run(path, cancel, on_progress, &mut on_entry)
     };
 
     // Cancellation wins over the run's return value: discard the partial session.
     if cancel.load(Ordering::Relaxed) {
         drop(handle);
         let _ = store.delete(&session_id);
-        set_status(sink, shared, index, JobStatus::Cancelled);
-        return;
+        return TranscribeOutcome::Cancelled;
     }
 
-    match result {
-        Err(message) => {
-            drop(handle);
-            let _ = store.delete(&session_id);
-            set_status(sink, shared, index, JobStatus::Failed { message });
+    if let Err(message) = result {
+        drop(handle);
+        let _ = store.delete(&session_id);
+        return TranscribeOutcome::Failed(message);
+    }
+
+    sess.status = SessionStatus::Ended;
+    if let Some(h) = &handle {
+        h.compact(&sess);
+    }
+    let text = session::render(&sess, format);
+    if let Some(parent) = output.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return TranscribeOutcome::Failed(format!(
+                "creating {}: {e}",
+                parent.display()
+            ));
         }
-        Ok(()) => {
-            sess.status = SessionStatus::Ended;
-            if let Some(h) = &handle {
-                h.compact(&sess);
-            }
-            let text = session::render(&sess, format);
-            let ext = match format {
-                Format::Txt => "txt",
-                Format::Md => "md",
-            };
-            let output = output_dir.join(format!("{stem}.{ext}"));
-            match std::fs::write(&output, text.as_bytes()) {
-                Ok(()) => set_status(sink, shared, index, JobStatus::Done { output }),
-                Err(e) => set_status(
-                    sink,
-                    shared,
-                    index,
-                    JobStatus::Failed { message: format!("writing {}: {e}", output.display()) },
-                ),
-            }
-        }
+    }
+    match std::fs::write(output, text.as_bytes()) {
+        Ok(()) => TranscribeOutcome::Done(output.to_path_buf()),
+        Err(e) => TranscribeOutcome::Failed(format!("writing {}: {e}", output.display())),
     }
 }
 

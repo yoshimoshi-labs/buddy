@@ -1,13 +1,15 @@
-import { useState } from 'react'
-import { FileAudio, FolderOpen, Plus, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Eye, FileAudio, FolderOpen, Plus, X } from 'lucide-react'
 import * as backend from '../lib/backend'
-import type { FileJobDto, FileJobStatus } from '../session/types'
+import type { FileJobDto, FileJobStatus, WatchEntryDto } from '../session/types'
 import type { FileTranscription } from '../hooks/useFileTranscription'
+import type { FolderWatch } from '../hooks/useFolderWatch'
 import './FileTranscribe.css'
 
 interface Props {
   onToast: (msg: string) => void
   files: FileTranscription
+  watch: FolderWatch
   /** True while live recording is active — blocks starting a batch (§8). */
   recordingActive: boolean
 }
@@ -25,7 +27,7 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-export default function FileTranscribe({ onToast, files, recordingActive }: Props) {
+export default function FileTranscribe({ onToast, files, watch, recordingActive }: Props) {
   const { jobs, active, startBatch, cancelJob, cancelBatch } = files
 
   const [selected, setSelected] = useState<string[]>([])
@@ -165,9 +167,188 @@ export default function FileTranscribe({ onToast, files, recordingActive }: Prop
         )}
 
         {jobs.length === 0 && selected.length === 0 && (
-          <div className="files-empty">
+          <div className="files-note">
             Add audio files (.wav, .mp3, .m4a) and pick an output folder to transcribe them offline.
           </div>
+        )}
+
+        {/* ─── watched folder ───────────────────────────────────────────────── */}
+        <WatchSection watch={watch} onToast={onToast} />
+      </div>
+    </div>
+  )
+}
+
+interface WatchSectionProps {
+  watch: FolderWatch
+  onToast: (msg: string) => void
+}
+
+function WatchSection({ watch, onToast }: WatchSectionProps) {
+  const [input, setInput] = useState<string | null>(watch.input)
+  const [output, setOutput] = useState<string | null>(watch.output)
+  const [format, setFormat] = useState<'txt' | 'md'>(watch.format)
+  const [busy, setBusy] = useState(false)
+
+  // Re-sync from the hook after a successful save (it's the source of truth).
+  useEffect(() => {
+    setInput(watch.input)
+    setOutput(watch.output)
+    setFormat(watch.format)
+  }, [watch.input, watch.output, watch.format])
+
+  // Config is locked while the watcher is running — stop it to change folders.
+  const locked = watch.enabled
+
+  async function apply(
+    nextInput: string | null,
+    nextOutput: string | null,
+    nextFormat: 'txt' | 'md',
+    enabled: boolean,
+  ) {
+    setBusy(true)
+    try {
+      await watch.setConfig(nextInput ?? '', nextOutput ?? '', nextFormat, enabled)
+    } catch (e) {
+      onToast(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function pickInput() {
+    const dir = await backend.pickFolder()
+    if (dir) setInput(dir)
+  }
+
+  async function pickOutput() {
+    const dir = await backend.pickFolder()
+    if (dir) setOutput(dir)
+  }
+
+  const canStart = !!input && !!output && !busy
+
+  return (
+    <div className="files-queue">
+      <div className="files-queue-header">
+        <span className="files-queue-title">Watch folder</span>
+        {watch.enabled && <span className="files-watch-live">Watching</span>}
+      </div>
+
+      <div className="files-config">
+        <div className="files-config-row">
+          <button className="files-btn" onClick={pickInput} disabled={locked || busy}>
+            <FolderOpen size={15} />
+            Input folder…
+          </button>
+          <span className="files-config-hint files-config-hint--path" title={input ?? ''}>
+            {input ?? 'No folder chosen'}
+          </span>
+        </div>
+
+        <div className="files-config-row">
+          <button className="files-btn" onClick={pickOutput} disabled={locked || busy}>
+            <FolderOpen size={15} />
+            Output folder…
+          </button>
+          <span className="files-config-hint files-config-hint--path" title={output ?? ''}>
+            {output ?? 'No folder chosen'}
+          </span>
+        </div>
+
+        <div className="files-config-row">
+          <span className="files-config-label">Format</span>
+          <div className="files-format-toggle">
+            {(['txt', 'md'] as const).map(f => (
+              <button
+                key={f}
+                className={`files-format-btn${format === f ? ' files-format-btn--active' : ''}`}
+                onClick={() => setFormat(f)}
+                disabled={locked || busy}
+              >
+                .{f}
+              </button>
+            ))}
+          </div>
+
+          <div className="files-config-spacer" />
+
+          {watch.enabled ? (
+            <button
+              className="files-btn files-btn--danger"
+              onClick={() => apply(input, output, format, false)}
+              disabled={busy}
+            >
+              Stop watching
+            </button>
+          ) : (
+            <button
+              className="files-btn files-btn--accent"
+              onClick={() => apply(input, output, format, true)}
+              disabled={!canStart}
+            >
+              <Eye size={15} />
+              Start watching
+            </button>
+          )}
+        </div>
+
+        <span className="files-config-hint">
+          New audio (.wav, .mp3, .m4a) added to the input folder — including its
+          subfolders — is transcribed automatically to the matching path in the
+          output folder. Originals are left untouched.
+        </span>
+      </div>
+
+      {watch.entries.length > 0 && (
+        <div className="files-queue" style={{ marginTop: 4 }}>
+          {watch.entries.map(entry => (
+            <WatchRow key={entry.path} entry={entry} onToast={onToast} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface WatchRowProps {
+  entry: WatchEntryDto
+  onToast: (msg: string) => void
+}
+
+function WatchRow({ entry, onToast }: WatchRowProps) {
+  const pct = Math.round((entry.progress ?? 0) * 100)
+
+  return (
+    <div className="files-row">
+      <div className="files-row-main">
+        <div className="files-row-top">
+          <span className="files-row-name" title={entry.path}>{entry.name}</span>
+          <span className={`files-chip files-chip--${entry.status}`}>
+            {STATUS_LABEL[entry.status]}
+          </span>
+        </div>
+
+        {entry.status === 'running' && (
+          <div className="files-progress">
+            <div className="files-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+
+        {entry.status === 'done' && entry.output && (
+          <button
+            className="files-row-sub files-row-sub--link"
+            title={entry.output}
+            onClick={() => {
+              navigator.clipboard.writeText(entry.output!).then(() => onToast('Output path copied.'))
+            }}
+          >
+            {entry.output}
+          </button>
+        )}
+
+        {entry.status === 'failed' && entry.error && (
+          <span className="files-row-sub files-row-sub--error">{entry.error}</span>
         )}
       </div>
     </div>

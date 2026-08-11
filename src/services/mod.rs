@@ -8,6 +8,7 @@
 //! with no `unsafe`.
 
 pub mod file_transcription;
+pub mod folder_watch;
 pub mod live_transcription;
 pub mod models;
 pub mod plugin_runner;
@@ -25,6 +26,7 @@ use crate::store::SessionStore;
 pub use file_transcription::{
     make_file_transcriber, AppleFileTranscriber, FileTranscriptionService, WhisperFileTranscriber,
 };
+pub use folder_watch::FolderWatchService;
 pub use live_transcription::{
     make_live_transcriber, AppleLiveTranscriber, LiveTranscriber, WhisperLiveTranscriber,
 };
@@ -59,6 +61,7 @@ pub struct App {
     pub plugin_runner: PluginRunner,
     pub settings: Arc<SettingsService>,
     pub file_transcription: Arc<FileTranscriptionService>,
+    pub folder_watch: Arc<FolderWatchService>,
     pub store: Arc<SessionStore>,
     /// Number of sessions recovered from crashed journals on startup.
     pub recovered_count: usize,
@@ -80,6 +83,17 @@ impl App {
             Arc::clone(&store),
             Arc::clone(&sink),
         ));
+        // The watcher polls the recording flag + batch-active flag to defer its own
+        // heavy transcription while either holds the engine; it auto-resumes now if
+        // the persisted config had it enabled.
+        let folder_watch = FolderWatchService::new(
+            Arc::clone(&store),
+            Arc::clone(&sink),
+            Arc::clone(&models),
+            Arc::clone(&settings),
+            recording.active_flag(),
+            Arc::clone(&file_transcription),
+        );
 
         Self {
             session,
@@ -89,6 +103,7 @@ impl App {
             plugin_runner,
             settings,
             file_transcription,
+            folder_watch,
             store,
             recovered_count,
             shutting_down: Arc::new(AtomicBool::new(false)),
