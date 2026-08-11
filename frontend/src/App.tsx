@@ -12,7 +12,10 @@ import { useFileTranscription } from './hooks/useFileTranscription'
 import type { RecordingPhase } from './session/types'
 import './App.css'
 
-type Screen = 'transcript' | 'settings' | 'sessions' | 'files'
+/** The two home tabs live side by side in a sliding track. */
+type Tab = 'transcript' | 'files'
+/** Full-screen views layered over the home tabs. */
+type View = 'home' | 'settings' | 'sessions'
 
 const STATUS_TEXT: Record<RecordingPhase, string> = {
   idle: 'Ready',
@@ -22,7 +25,8 @@ const STATUS_TEXT: Record<RecordingPhase, string> = {
 
 export default function App() {
   const { settings } = useSettings()
-  const [screen, setScreen] = useState<Screen | null>(null)
+  const [view, setView] = useState<View | null>(null)
+  const [tab, setTab] = useState<Tab>('transcript')
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingMode, setOnboardingMode] = useState<'setup' | 'status'>('setup')
   const [dark, setDark] = useState(false)
@@ -33,7 +37,7 @@ export default function App() {
   const fileTx = useFileTranscription()
 
   // Reveal the app immediately; onboarding is decided once settings arrive.
-  useEffect(() => { setScreen('transcript') }, [])
+  useEffect(() => { setView('home') }, [])
 
   useEffect(() => {
     if (settings === null || onboardingDecided.current) return
@@ -59,41 +63,52 @@ export default function App() {
   const showFooter = recordingPhase === 'recording' || recordingPhase === 'paused'
   const statusDotColor = recordingPhase === 'recording' ? '#30d158' : 'var(--subtext)'
 
-  if (screen === null) return null
+  if (view === null) return null
 
   return (
     <div className="app" data-theme={dark ? 'dark' : undefined}>
       <TitleBar
         statusText={statusText}
-        screen={screen ?? 'transcript'}
+        view={view}
+        activeTab={tab}
         dark={dark}
         onToggleDark={() => setDark(d => !d)}
-        onGoSettings={() => setScreen('settings')}
-        onGoTranscript={() => setScreen('transcript')}
-        onGoSessions={() => setScreen('sessions')}
-        onGoFiles={() => setScreen('files')}
+        onSelectTab={setTab}
+        onGoSettings={() => setView('settings')}
+        onGoSessions={() => setView('sessions')}
+        onDone={() => setView('home')}
       />
 
       <div className="app-content">
-        <div style={{ display: screen === 'transcript' ? 'contents' : 'none' }}>
-          <Transcript
-            onToast={showToast}
-            onPhaseChange={setRecordingPhase}
-            onWordCountChange={setWordCount}
-            recordingBlocked={fileTx.active}
-          />
+        {/* Home tabs — Transcript and Files ride a horizontal sliding track. */}
+        <div style={{ display: view === 'home' ? 'contents' : 'none' }}>
+          <div className="tab-viewport">
+            <div className="tab-track" data-tab={tab}>
+              <div className="tab-panel">
+                <Transcript
+                  onToast={showToast}
+                  onPhaseChange={setRecordingPhase}
+                  onWordCountChange={setWordCount}
+                  recordingBlocked={fileTx.active}
+                />
+              </div>
+              <div className="tab-panel">
+                <FileTranscribe
+                  onToast={showToast}
+                  files={fileTx}
+                  recordingActive={recordingPhase !== 'idle'}
+                />
+              </div>
+            </div>
+          </div>
         </div>
-        <div style={{ display: screen === 'settings' ? 'contents' : 'none' }}>
+        <div style={{ display: view === 'settings' ? 'contents' : 'none' }}>
           <Settings onToast={showToast} />
         </div>
-        {screen === 'sessions' && (
-          <Sessions onToast={showToast} onRestore={() => setScreen('transcript')} />
-        )}
-        {screen === 'files' && (
-          <FileTranscribe
+        {view === 'sessions' && (
+          <Sessions
             onToast={showToast}
-            files={fileTx}
-            recordingActive={recordingPhase !== 'idle'}
+            onRestore={() => { setTab('transcript'); setView('home') }}
           />
         )}
       </div>

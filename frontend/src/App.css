@@ -16,6 +16,41 @@
   min-height: 0;
 }
 
+/* Sliding tab track: Transcript and Files sit side by side and translate
+   horizontally when the active tab changes. */
+.tab-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tab-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  transform: translateX(0);
+  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.tab-track[data-tab="files"] {
+  transform: translateX(-50%);
+}
+
+.tab-panel {
+  width: 50%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-track {
+    transition: none;
+  }
+}
+
 .app-footer {
   flex-shrink: 0;
   height: 30px;
