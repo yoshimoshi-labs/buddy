@@ -16,6 +16,8 @@
         "title": "Buddy",
         "width": 1040,
         "height": 720,
+        "minWidth": 700,
+        "minHeight": 600,
         "resizable": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
