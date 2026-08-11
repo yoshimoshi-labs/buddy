@@ -9,23 +9,21 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use crate::audio::pipeline::{AudioPipeline, PipelineConfig};
-use crate::engine::TranscriptionEngine;
 use crate::session::{Mutation, SessionStatus};
+use crate::settings::Settings;
 use crate::transcript::TranscriptEntry;
 
-use super::SessionService;
-
-type EngineSlot = Arc<Mutex<Box<dyn TranscriptionEngine>>>;
+use super::live_transcription::{make_live_transcriber, LiveTranscriber};
+use super::{ModelService, SessionService};
 
 /// Control messages for the pipeline thread.
 enum Command {
     Start {
-        preview: EngineSlot,
-        confirmed: EngineSlot,
-        apps: Vec<String>,
-        allow_preview: bool,
-        config: PipelineConfig,
+        /// Handles the live-transcriber factory needs: which engine, and (for the
+        /// Whisper arm) the models to load lazily. The Apple arm ignores `models`.
+        models: Arc<ModelService>,
+        // Boxed: `Settings` is large and would bloat every `Command` variant.
+        settings: Box<Settings>,
         reply: Sender<Result<(), String>>,
     },
     Pause,
@@ -61,14 +59,11 @@ impl RecordingService {
         self.flags.lock().unwrap().recording
     }
 
-    pub fn start(
-        &self,
-        preview: EngineSlot,
-        confirmed: EngineSlot,
-        apps: Vec<String>,
-        allow_preview: bool,
-        config: PipelineConfig,
-    ) -> Result<(), String> {
+    /// Start a live session. Engine selection (`settings.transcription_engine`)
+    /// and lazy model loading are resolved by the factory *on the pipeline
+    /// thread*, so the cpal stream is created where it lives.
+    pub fn start(&self, models: Arc<ModelService>, settings: Settings) -> Result<(), String> {
+        let settings = Box::new(settings);
         {
             let flags = self.flags.lock().unwrap();
             if flags.recording {
@@ -77,7 +72,7 @@ impl RecordingService {
         }
 
         let (reply_tx, reply_rx) = mpsc::channel();
-        self.send(Command::Start { preview, confirmed, apps, allow_preview, config, reply: reply_tx })?;
+        self.send(Command::Start { models, settings, reply: reply_tx })?;
         reply_rx
             .recv()
             .map_err(|_| "Recording thread stopped".to_string())??;
@@ -149,22 +144,25 @@ impl RecordingService {
 /// The pipeline thread. Owns the (`!Send`) `AudioPipeline` for its whole life;
 /// the value never leaves this stack frame.
 fn pipeline_loop(cmd_rx: Receiver<Command>, session: Arc<SessionService>) {
-    let mut pipeline: Option<AudioPipeline> = None;
+    // `Box<dyn LiveTranscriber>` is `!Send` (owns the cpal stream) and never
+    // leaves this thread — the whole reason the pipeline lives here.
+    let mut pipeline: Option<Box<dyn LiveTranscriber>> = None;
 
     for cmd in cmd_rx {
         match cmd {
-            Command::Start { preview, confirmed, apps, allow_preview, config, reply } => {
+            Command::Start { models, settings, reply } => {
                 let (transcript_tx, transcript_rx) = mpsc::channel::<TranscriptEntry>();
-                match AudioPipeline::start(transcript_tx, preview, confirmed, apps, allow_preview, config) {
-                    Ok((p, status_rx)) => {
-                        pipeline = Some(p);
+                let choice = settings.transcription_engine;
+                match make_live_transcriber(choice, &models, &settings, transcript_tx) {
+                    Ok((live, status_rx)) => {
+                        pipeline = Some(live);
                         session.set_status(SessionStatus::Recording);
                         spawn_transcript_forwarder(transcript_rx, Arc::clone(&session));
                         spawn_status_forwarder(status_rx, Arc::clone(&session));
                         let _ = reply.send(Ok(()));
                     }
                     Err(e) => {
-                        let _ = reply.send(Err(e.to_string()));
+                        let _ = reply.send(Err(e));
                     }
                 }
             }

@@ -246,12 +246,17 @@ fn insert_index(items: &[Item], after: &Anchor) -> usize {
 pub fn apply(session: &mut Session, mutation: Mutation) -> Vec<SessionEvent> {
     match mutation {
         Mutation::UpsertTranscript(incoming) => {
-            let existing = session.items.iter_mut().find_map(|i| match i {
-                Item::Transcript(e) if e.utterance_id == incoming.utterance_id => Some(e),
-                _ => None,
+            // A confirmed result with no text means nothing was said (a below-
+            // confidence Apple result, or a no-speech segment): it clears any
+            // preview for that utterance rather than leaving a blank line.
+            let empty_confirmed =
+                incoming.state == EntryState::Confirmed && incoming.text.trim().is_empty();
+            let pos = session.items.iter().position(|i| {
+                matches!(i, Item::Transcript(e) if e.utterance_id == incoming.utterance_id)
             });
-            match existing {
-                Some(e) => {
+            match pos {
+                Some(idx) => {
+                    let Item::Transcript(e) = &mut session.items[idx] else { unreachable!() };
                     // A late provisional arriving after the confirmed entry
                     // must not overwrite it (and must not emit a no-op).
                     if e.state == EntryState::Confirmed
@@ -259,12 +264,20 @@ pub fn apply(session: &mut Session, mutation: Mutation) -> Vec<SessionEvent> {
                     {
                         return vec![];
                     }
+                    if empty_confirmed {
+                        session.items.remove(idx);
+                        return vec![SessionEvent::ItemDeleted { id: incoming.utterance_id.to_string() }];
+                    }
                     e.text = incoming.text;
                     e.state = incoming.state;
                     let dto = ItemDto::from(&Item::Transcript(e.clone()));
                     vec![SessionEvent::ItemUpserted { item: dto }]
                 }
                 None => {
+                    // Nothing on screen and nothing to say → no entry at all.
+                    if empty_confirmed {
+                        return vec![];
+                    }
                     let item = Item::Transcript(incoming);
                     let dto = ItemDto::from(&item);
                     session.items.push(item);
@@ -690,6 +703,31 @@ mod tests {
         let ev = apply(&mut s, Mutation::UpsertTranscript(e));
         assert!(ev.is_empty());
         assert_eq!(s.items[0].text(), "hello");
+    }
+
+    #[test]
+    fn empty_confirmed_clears_preview() {
+        let mut s = Session::new();
+        let mut e = entry("umm", EntryState::Provisional);
+        apply(&mut s, Mutation::UpsertTranscript(e.clone()));
+        assert_eq!(s.items.len(), 1);
+
+        // A below-confidence final arrives as an empty confirmed for the same id:
+        // the preview is removed, not blanked.
+        e.state = EntryState::Confirmed;
+        e.text = String::new();
+        let ev = apply(&mut s, Mutation::UpsertTranscript(e.clone()));
+        assert!(matches!(ev.as_slice(), [SessionEvent::ItemDeleted { id }] if *id == e.utterance_id.to_string()));
+        assert!(s.items.is_empty());
+    }
+
+    #[test]
+    fn empty_confirmed_without_preview_is_noop() {
+        let mut s = Session::new();
+        let e = entry("", EntryState::Confirmed);
+        let ev = apply(&mut s, Mutation::UpsertTranscript(e));
+        assert!(ev.is_empty());
+        assert!(s.items.is_empty());
     }
 
     #[test]

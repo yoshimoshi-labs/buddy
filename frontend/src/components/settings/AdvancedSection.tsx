@@ -1,23 +1,5 @@
 import { useSettings } from '../../hooks/useSettings'
 
-const LANGUAGES = [
-  { value: 'auto', label: 'Auto-detect' },
-  { value: 'en', label: 'English' },
-  { value: 'es', label: 'Spanish' },
-  { value: 'fr', label: 'French' },
-  { value: 'de', label: 'German' },
-  { value: 'it', label: 'Italian' },
-  { value: 'pt', label: 'Portuguese' },
-  { value: 'nl', label: 'Dutch' },
-  { value: 'pl', label: 'Polish' },
-  { value: 'ru', label: 'Russian' },
-  { value: 'zh', label: 'Chinese' },
-  { value: 'ja', label: 'Japanese' },
-  { value: 'ko', label: 'Korean' },
-  { value: 'ar', label: 'Arabic' },
-  { value: 'hi', label: 'Hindi' },
-]
-
 function NumericRow({
   label,
   sub,
@@ -62,27 +44,17 @@ export default function AdvancedSection() {
   const speechThreshold = settings?.speech_threshold ?? 0.5
   const silenceEndpointMs = settings?.silence_endpoint_ms ?? 500
   const noSpeechThold = settings?.no_speech_thold ?? 0.6
-  const language = settings?.transcription_language ?? 'en'
+  const engine = settings?.transcription_engine ?? 'Whisper'
+
+  // The Whisper knobs below feed its VAD pipeline (`PipelineConfig`); the Apple
+  // engine does its own endpointing and instead exposes a confidence gate and a
+  // recognition glossary (AnalysisContext.contextualStrings).
+  if (engine !== 'Whisper') {
+    return <AppleAdvanced />
+  }
 
   return (
     <>
-      <div className="settings-card storage-row">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span className="storage-label">Language</span>
-          <span className="ai-row-sub">Transcription language</span>
-        </div>
-        <div className="settings-flex-gap" />
-        <select
-          className="storage-select"
-          value={language}
-          onChange={e => { void update({ transcription_language: e.target.value }) }}
-        >
-          {LANGUAGES.map(l => (
-            <option key={l.value} value={l.value}>{l.label}</option>
-          ))}
-        </select>
-      </div>
-
       <NumericRow
         label="Speech sensitivity"
         sub="VAD confidence cutoff — lower catches quieter speakers, higher reduces noise triggers. Range: 0.3 – 0.8"
@@ -109,6 +81,43 @@ export default function AdvancedSection() {
         max={0.95}
         onChange={v => { void update({ no_speech_thold: v }) }}
       />
+    </>
+  )
+}
+
+/// Apple-engine advanced tuning: a confidence gate and a recognition glossary.
+/// Both are ignored by Whisper (see `AppleLiveTranscriber`).
+function AppleAdvanced() {
+  const { settings, update } = useSettings()
+  const minConfidence = settings?.apple_min_confidence ?? 0
+  const glossary = settings?.transcription_glossary ?? []
+
+  return (
+    <>
+      <NumericRow
+        label="Confidence threshold"
+        sub="Drop transcriptions Apple reports below this mean confidence — higher trims more uncertain speech. 0 keeps everything. Range: 0 – 1"
+        value={minConfidence}
+        min={0}
+        max={1}
+        onChange={v => { void update({ apple_min_confidence: v }) }}
+      />
+
+      <div className="settings-card storage-row" style={{ marginTop: 1, alignItems: 'flex-start', paddingTop: 12, paddingBottom: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
+          <span className="storage-label">Glossary</span>
+          <span className="ai-row-sub">Names or jargon to recognize even when out of vocabulary — one term per line.</span>
+        </div>
+        <textarea
+          style={{ font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 7, border: '1px solid var(--field-border)', background: 'var(--field)', color: 'var(--text)', width: 200, minHeight: 72, resize: 'vertical', outline: 'none', flexShrink: 0 }}
+          defaultValue={glossary.join('\n')}
+          placeholder={'whisper-rs\nSilero\nTahoe'}
+          onBlur={e => {
+            const terms = e.target.value.split('\n').map(t => t.trim()).filter(Boolean)
+            void update({ transcription_glossary: terms })
+          }}
+        />
+      </div>
     </>
   )
 }

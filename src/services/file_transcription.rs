@@ -15,18 +15,31 @@
 //! batch never aborts. Live UI updates ride the existing `session-event` stream as
 //! [`SessionEvent::FileJobUpdate`] / [`SessionEvent::FileBatchDone`].
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::audio::file::{drive_file, CancelToken};
 use crate::audio::AudioSource;
 use crate::engine::TranscriptionEngine;
 use crate::session::{self, FileJobDto, Format, Mutation, Session, SessionEvent, SessionStatus};
+use crate::settings::{EngineChoice, Settings};
 use crate::store::SessionStore;
 use crate::transcript::{EntryState, Speaker, TranscriptEntry};
 
-use super::EventSink;
+use super::{EventSink, ModelService};
+
+/// Minimum macOS major version for the native Apple `SpeechAnalyzer` engine.
+const APPLE_ENGINE_MIN_MACOS: u32 = 26;
+
+/// Name of the one-shot Swift helper that runs `SpeechAnalyzer` over a file.
+const SPEECH_HELPER: &str = "buddy-speech-helper";
 
 /// The segmenter's fixed working rate; `start_sample` offsets are in these units.
 const SAMPLE_RATE: u64 = 16_000;
@@ -192,6 +205,200 @@ impl FileTranscriber for WhisperFileTranscriber {
         }
         Ok(())
     }
+}
+
+// ─── Apple engine ────────────────────────────────────────────────────────────
+
+/// One line of the `buddy-speech-helper` stdout protocol. Tagged by `type`;
+/// `end_ms` and the `meta`/`asset` events are additive — the minimum needed to
+/// build an entry is `segment.start_ms` + `segment.text`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum HelperMsg {
+    /// Emitted once up front so the Rust side can turn `end_ms` into progress.
+    Meta { duration_ms: u64 },
+    /// Locale asset download progress (first run only). Currently informational.
+    Asset {
+        #[allow(dead_code)]
+        state: String,
+        #[serde(default)]
+        progress: Option<f32>,
+    },
+    /// One final (non-volatile) recognized segment.
+    Segment {
+        start_ms: u64,
+        #[serde(default)]
+        end_ms: Option<u64>,
+        text: String,
+    },
+    Done,
+    Error { message: String },
+}
+
+/// Native on-device transcriber: a peer of [`WhisperFileTranscriber`] that
+/// drives Apple's `SpeechAnalyzer` through the one-shot [`SPEECH_HELPER`] Swift
+/// executable. `SpeechAnalyzer` decodes and segments audio itself, so — unlike
+/// Whisper — there is no VAD/segmenter here; the helper streams one JSON line
+/// per final segment and this type maps each to a [`TranscriptEntry`].
+pub struct AppleFileTranscriber {
+    binary: PathBuf,
+    /// BCP-47 locale seed (from `settings.transcription_language`); the helper
+    /// resolves the best-available region-qualified locale from it.
+    locale: String,
+}
+
+impl AppleFileTranscriber {
+    /// Fails fast (rather than spawning an unusable child) when the host is too
+    /// old for `SpeechAnalyzer` or the helper binary isn't present.
+    pub fn new(locale: String) -> Result<Self, String> {
+        if !crate::platform::macos_at_least(APPLE_ENGINE_MIN_MACOS) {
+            return Err(format!(
+                "Apple transcription requires macOS {APPLE_ENGINE_MIN_MACOS} (Tahoe) or later"
+            ));
+        }
+        let binary = crate::settings::find_helper_binary(SPEECH_HELPER)
+            .map_err(|e| e.to_string())?;
+        Ok(Self { binary, locale })
+    }
+
+    /// Test constructor: bind to an explicit helper binary (a fake script),
+    /// bypassing OS gating and binary discovery.
+    #[cfg(test)]
+    fn with_binary(binary: PathBuf, locale: String) -> Self {
+        Self { binary, locale }
+    }
+}
+
+impl FileTranscriber for AppleFileTranscriber {
+    fn run(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+        on_progress: &mut dyn FnMut(f32),
+        on_entry: &mut dyn FnMut(TranscriptEntry),
+    ) -> Result<(), String> {
+        let mut child = Command::new(&self.binary)
+            .arg("--file")
+            .arg(path)
+            .arg("--locale")
+            .arg(&self.locale)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| format!("spawning {SPEECH_HELPER}: {e}"))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| format!("{SPEECH_HELPER} produced no stdout"))?;
+        let child = Arc::new(Mutex::new(child));
+
+        // Cancellation kills the child promptly instead of waiting for the next
+        // line to arrive — reading the pipe blocks, so a watcher thread polls the
+        // flag and terminates the process out from under the read loop.
+        let stop_watch = Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let child = Arc::clone(&child);
+            let cancel = Arc::clone(cancel);
+            let stop = Arc::clone(&stop_watch);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = child.lock().unwrap().kill();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+        };
+
+        let mut duration_ms: Option<u64> = None;
+        let mut error: Option<String> = None;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break }; // pipe closed (likely killed)
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<HelperMsg>(&line) {
+                Ok(HelperMsg::Meta { duration_ms: d }) => duration_ms = Some(d),
+                Ok(HelperMsg::Asset { progress, .. }) => {
+                    // First-run model download; surface as coarse pre-progress.
+                    if let Some(p) = progress {
+                        on_progress(p.clamp(0.0, 1.0));
+                    }
+                }
+                Ok(HelperMsg::Segment { start_ms, end_ms, text }) => {
+                    on_entry(TranscriptEntry {
+                        utterance_id: Uuid::new_v4(),
+                        speaker: Speaker::File,
+                        text,
+                        state: EntryState::Confirmed,
+                        timestamp: std::time::SystemTime::now(),
+                        source_offset_ms: Some(start_ms),
+                    });
+                    if let (Some(end), Some(total)) = (end_ms, duration_ms) {
+                        if total > 0 {
+                            on_progress((end as f32 / total as f32).clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                Ok(HelperMsg::Done) => break,
+                Ok(HelperMsg::Error { message }) => {
+                    error = Some(message);
+                    break;
+                }
+                Err(e) => log::warn!("{SPEECH_HELPER}: unparseable line: {e}: {line}"),
+            }
+        }
+
+        stop_watch.store(true, Ordering::Relaxed);
+        let _ = watcher.join();
+
+        // Cancellation wins over any error/exit status: the batch worker discards
+        // the partial session, so a clean early return is enough.
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Some(message) = error {
+            let _ = child.lock().unwrap().wait();
+            return Err(message);
+        }
+        let status = child
+            .lock()
+            .unwrap()
+            .wait()
+            .map_err(|e| format!("waiting on {SPEECH_HELPER}: {e}"))?;
+        if !status.success() {
+            return Err(format!("{SPEECH_HELPER} exited with {status}"));
+        }
+        Ok(())
+    }
+}
+
+// ─── engine factory (the one place that names concrete engines) ──────────────
+
+/// Build the file transcriber for the chosen engine. This is the *single*
+/// strategy decision point: everything downstream is `dyn FileTranscriber`.
+/// The confirmed Whisper engine is loaded lazily inside the `Whisper` arm only,
+/// so the Apple path never touches [`ModelService`].
+pub fn make_file_transcriber(
+    choice: EngineChoice,
+    models: &ModelService,
+    settings: &Settings,
+) -> Result<Arc<dyn FileTranscriber>, String> {
+    Ok(match choice {
+        EngineChoice::Whisper => {
+            let confirmed = models.load_confirmed_engine()?;
+            Arc::new(WhisperFileTranscriber::new(
+                confirmed,
+                settings.speech_threshold,
+                settings.silence_endpoint_ms,
+            ))
+        }
+        EngineChoice::Apple => Arc::new(AppleFileTranscriber::new(
+            settings.transcription_language.clone(),
+        )?),
+    })
 }
 
 // ─── service ─────────────────────────────────────────────────────────────────
@@ -648,6 +855,122 @@ mod tests {
 
         svc.cancel_batch();
         wait_idle(&svc);
+    }
+
+    // ─── Apple transcriber (against a fake helper script) ────────────────────
+
+    /// Write an executable shell script that emits `body` to stdout, and return
+    /// its path. Mirrors the "fake helper" approach so no real Apple calls run.
+    #[cfg(unix)]
+    fn fake_helper(dir: &TempDir, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Drive `AppleFileTranscriber::run`, collecting entries and the last progress.
+    fn run_apple(
+        t: &AppleFileTranscriber,
+        cancel: &CancelToken,
+    ) -> (Result<(), String>, Vec<TranscriptEntry>, f32) {
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let last_progress = Arc::new(Mutex::new(0.0f32));
+        let result = {
+            let e = Arc::clone(&entries);
+            let p = Arc::clone(&last_progress);
+            let mut on_entry = move |entry: TranscriptEntry| e.lock().unwrap().push(entry);
+            let mut on_progress = move |v: f32| *p.lock().unwrap() = v;
+            t.run(Path::new("audio.wav"), cancel, &mut on_progress, &mut on_entry)
+        };
+        let entries = Arc::try_unwrap(entries).unwrap().into_inner().unwrap();
+        let progress = *last_progress.lock().unwrap();
+        (result, entries, progress)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn apple_maps_segments_to_entries() {
+        let dir = TempDir::new().unwrap();
+        let helper = fake_helper(
+            &dir,
+            "buddy-speech-helper",
+            r#"#!/bin/sh
+echo '{"type":"meta","duration_ms":4000}'
+echo '{"type":"segment","start_ms":0,"end_ms":2000,"text":"hello"}'
+echo '{"type":"segment","start_ms":2000,"end_ms":4000,"text":"world"}'
+echo '{"type":"done"}'
+"#,
+        );
+        let t = AppleFileTranscriber::with_binary(helper, "en".into());
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let (result, entries, progress) = run_apple(&t, &cancel);
+
+        assert!(result.is_ok(), "run failed: {result:?}");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "hello");
+        assert_eq!(entries[0].source_offset_ms, Some(0));
+        assert_eq!(entries[0].speaker, Speaker::File);
+        assert_eq!(entries[0].state, EntryState::Confirmed);
+        assert_eq!(entries[1].text, "world");
+        assert_eq!(entries[1].source_offset_ms, Some(2000));
+        assert!((progress - 1.0).abs() < 1e-6, "final progress was {progress}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn apple_error_line_fails_the_file() {
+        let dir = TempDir::new().unwrap();
+        let helper = fake_helper(
+            &dir,
+            "buddy-speech-helper",
+            r#"#!/bin/sh
+echo '{"type":"error","message":"model unavailable"}'
+exit 1
+"#,
+        );
+        let t = AppleFileTranscriber::with_binary(helper, "en".into());
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let (result, entries, _) = run_apple(&t, &cancel);
+
+        assert_eq!(result.unwrap_err(), "model unavailable");
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn apple_cancel_kills_child_and_returns_ok() {
+        let dir = TempDir::new().unwrap();
+        // Emits one segment, then blocks forever without a `done`.
+        let helper = fake_helper(
+            &dir,
+            "buddy-speech-helper",
+            r#"#!/bin/sh
+echo '{"type":"meta","duration_ms":10000}'
+echo '{"type":"segment","start_ms":0,"end_ms":1000,"text":"partial"}'
+sleep 30
+"#,
+        );
+        let t = Arc::new(AppleFileTranscriber::with_binary(helper, "en".into()));
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+
+        let handle = {
+            let t = Arc::clone(&t);
+            let cancel = Arc::clone(&cancel);
+            std::thread::spawn(move || run_apple(&t, &cancel))
+        };
+
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.store(true, Ordering::Relaxed);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !handle.is_finished() {
+            assert!(Instant::now() < deadline, "cancel did not stop the child");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (result, _, _) = handle.join().unwrap();
+        assert!(result.is_ok(), "cancelled run should return Ok, got {result:?}");
     }
 
     #[test]

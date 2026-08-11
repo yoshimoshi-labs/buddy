@@ -142,6 +142,8 @@ export const deleteThread = (threadId: string) =>
 // ── System ─────────────────────────────────────────────────────────────────
 
 export const checkPermissions = () => invoke<PermissionStatus>('check_permissions')
+export const appleTranscriptionAvailable = () =>
+  invoke<boolean>('apple_transcription_available')
 export const listRunningApps = () => invoke<RunningApp[]>('list_running_apps')
 export const openSystemSettings = (section: string) =>
   invoke<void>('open_system_settings', { section })

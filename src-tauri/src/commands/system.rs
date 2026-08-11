@@ -144,6 +144,14 @@ pub fn toggle_keychain_storage(state: State<'_, App>, enable: bool) -> Result<()
     state.settings.set(current)
 }
 
+/// Whether the native Apple transcription engine is usable on this host
+/// (macOS 26 / Tahoe or later). The frontend hides the Apple engine option when
+/// this is false, so an unsupported host never selects it.
+#[tauri::command]
+pub fn apple_transcription_available() -> bool {
+    buddy::platform::macos_at_least(26)
+}
+
 #[tauri::command]
 pub fn open_system_settings(section: &str) {
     let url = match section {

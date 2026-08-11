@@ -23,6 +23,10 @@ const BASE_SETTINGS: SettingsData = {
   silence_endpoint_ms: 500,
   no_speech_thold: 0.6,
   transcription_language: 'en',
+  transcription_engine: 'Whisper',
+  fast_results: false,
+  apple_min_confidence: 0,
+  transcription_glossary: [],
 }
 
 vi.mock('../../lib/backend', () => ({

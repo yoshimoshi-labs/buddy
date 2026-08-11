@@ -18,6 +18,19 @@ pub struct CustomWhisperConfig {
 /// `normalize()` resolves it to the first custom model's real id.
 const LEGACY_CUSTOM_SENTINEL: &str = "CustomWhisper";
 
+/// Which transcription engine to use. `Whisper` is the portable default;
+/// `Apple` is the native on-device `SpeechAnalyzer` path (macOS 26+ only).
+///
+/// This is the *only* choice type the pipeline / services / UI reason about —
+/// the single factory (`services::make_file_transcriber`) is the one place that
+/// turns a variant into a concrete engine (the strategy pattern).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum EngineChoice {
+    #[default]
+    Whisper,
+    Apple,
+}
+
 fn default_model_id() -> ModelId {
     ModelId::from(DEFAULT_MODEL_ID)
 }
@@ -98,6 +111,23 @@ pub struct Settings {
     pub no_speech_thold: f32,
     #[serde(default = "default_transcription_language")]
     pub transcription_language: String,
+    /// Which transcription engine drives both file and (later) live sessions.
+    /// Defaults to Whisper so an unsupported host is never handed the Apple path.
+    #[serde(default)]
+    pub transcription_engine: EngineChoice,
+    /// Apple engine only: bias `SpeechTranscriber` toward responsiveness
+    /// (`.fastResults`) — faster but less accurate finals. Ignored by Whisper.
+    #[serde(default)]
+    pub fast_results: bool,
+    /// Apple engine only: drop confirmed results whose mean `.transcriptionConfidence`
+    /// is below this (0.0 keeps everything). Ignored by Whisper. Range 0.0–1.0.
+    #[serde(default)]
+    pub apple_min_confidence: f32,
+    /// Apple engine only: words/phrases fed to `AnalysisContext.contextualStrings`
+    /// so names and jargon are recognized even when out of the model's vocabulary.
+    /// Ignored by Whisper.
+    #[serde(default)]
+    pub transcription_glossary: Vec<String>,
 }
 
 fn default_plugin_render() -> String {
@@ -150,6 +180,10 @@ impl Default for Settings {
             silence_endpoint_ms: default_silence_endpoint_ms(),
             no_speech_thold: default_no_speech_thold(),
             transcription_language: default_transcription_language(),
+            transcription_engine: EngineChoice::default(),
+            fast_results: false,
+            apple_min_confidence: 0.0,
+            transcription_glossary: Vec::new(),
         }
     }
 }
@@ -240,7 +274,7 @@ pub struct RunningApp {
 /// Queries the helper binary for the list of running GUI applications.
 /// Returns an empty vec (not an error) if the helper is unavailable.
 pub fn list_running_apps() -> Vec<RunningApp> {
-    let helper_path = match find_helper_binary() {
+    let helper_path = match find_helper_binary("buddy-sck-helper") {
         Ok(p) => p,
         Err(e) => {
             log::warn!("Cannot list apps — helper not found: {e}");
@@ -268,12 +302,16 @@ pub fn list_running_apps() -> Vec<RunningApp> {
     }
 }
 
-fn find_helper_binary() -> anyhow::Result<std::path::PathBuf> {
+/// Resolve a bundled Swift helper executable by name (e.g. `buddy-sck-helper`,
+/// `buddy-speech-helper`). Shared by every helper so the search path lives in
+/// one place: next to the running exe first (packaged app / cargo target),
+/// then the per-package `.build/{debug,release}` dirs used during `swift build`.
+pub fn find_helper_binary(name: &str) -> anyhow::Result<std::path::PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         let candidate = exe
             .parent()
             .unwrap_or(std::path::Path::new("."))
-            .join("buddy-sck-helper");
+            .join(name);
         if candidate.exists() {
             return Ok(candidate);
         }
@@ -282,17 +320,17 @@ fn find_helper_binary() -> anyhow::Result<std::path::PathBuf> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for profile in ["debug", "release"] {
         let candidate = manifest_dir
-            .join("buddy-sck-helper")
+            .join(name)
             .join(".build")
             .join(profile)
-            .join("buddy-sck-helper");
+            .join(name);
         if candidate.exists() {
             return Ok(candidate);
         }
     }
 
     Err(anyhow::anyhow!(
-        "buddy-sck-helper not found. Build it with `swift build` inside buddy-sck-helper/."
+        "{name} not found. Build it with `swift build --package-path {name}`."
     ))
 }
 

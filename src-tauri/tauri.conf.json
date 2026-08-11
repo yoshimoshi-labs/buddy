@@ -7,7 +7,8 @@
     "frontendDist": "../frontend/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm --prefix ../frontend run dev",
-    "beforeBuildCommand": "npm --prefix ../frontend run build"
+    "beforeBuildCommand": "npm --prefix ../frontend run build",
+    "beforeBundleCommand": "swift build -c release --package-path ../buddy-sck-helper && swift build -c release --package-path ../buddy-speech-helper"
   },
   "app": {
     "windows": [

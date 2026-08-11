@@ -8,6 +8,7 @@
 //! with no `unsafe`.
 
 pub mod file_transcription;
+pub mod live_transcription;
 pub mod models;
 pub mod plugin_runner;
 pub mod plugins;
@@ -21,7 +22,12 @@ use std::sync::Arc;
 use crate::session::SessionEvent;
 use crate::store::SessionStore;
 
-pub use file_transcription::{FileTranscriptionService, WhisperFileTranscriber};
+pub use file_transcription::{
+    make_file_transcriber, AppleFileTranscriber, FileTranscriptionService, WhisperFileTranscriber,
+};
+pub use live_transcription::{
+    make_live_transcriber, AppleLiveTranscriber, LiveTranscriber, WhisperLiveTranscriber,
+};
 pub use models::{ModelService, ModelStateEntry, ModelUiState};
 pub use plugin_runner::{PluginRunner, RunRequest};
 pub use plugins::PluginService;

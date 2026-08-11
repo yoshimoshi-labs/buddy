@@ -1,9 +1,10 @@
 //! Recording lifecycle commands. Status/audio events are emitted by
 //! `RecordingService` itself, so these are pure control calls.
 
+use std::sync::Arc;
+
 use tauri::State;
 
-use buddy::audio::pipeline::PipelineConfig;
 use buddy::services::App;
 use buddy::session::Format;
 
@@ -14,17 +15,10 @@ pub fn start_recording(state: State<'_, App>) -> Result<(), String> {
     if state.file_transcription.is_active() {
         return Err("Wait for the file transcription batch to finish before recording".to_string());
     }
-    // Load the engines now (lazy load): the models only occupy memory while
-    // recording, and are freed when the pipeline is torn down on stop.
-    let (preview, confirmed) = state.models.load_recording_engines()?;
-    let settings = state.settings.get();
-    let config = PipelineConfig {
-        speech_threshold: settings.speech_threshold,
-        silence_endpoint_ms: settings.silence_endpoint_ms,
-        no_speech_thold: settings.no_speech_thold,
-        language: settings.transcription_language.clone(),
-    };
-    state.recording.start(preview, confirmed, settings.selected_apps, settings.allow_preview, config)
+    // The engine is chosen and (for Whisper) its models loaded lazily by the
+    // factory on the pipeline thread; the Apple path loads no models. Models only
+    // occupy memory while recording, and are freed when the pipeline stops.
+    state.recording.start(Arc::clone(&state.models), state.settings.get())
 }
 
 #[tauri::command]

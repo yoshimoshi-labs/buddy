@@ -8,12 +8,11 @@
 //! pull command is [`file_batch_status`], for initial UI hydration.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use tauri::State;
 
-use buddy::services::{App, WhisperFileTranscriber};
-use buddy::session::{Format, FileJobDto};
+use buddy::services::{make_file_transcriber, App};
+use buddy::session::{FileJobDto, Format};
 
 /// Parse the frontend's export-format string into a [`Format`].
 fn parse_format(format: &str) -> Result<Format, String> {
@@ -39,15 +38,13 @@ pub fn start_file_batch(
     }
     let format = parse_format(&format)?;
 
-    // Load the confirmed engine now (lazy load): it is owned by the transcriber
-    // and freed when the batch worker drops it on completion.
-    let confirmed = state.models.load_confirmed_engine()?;
+    // One factory call is the only place a concrete engine is named. For Whisper
+    // it lazily loads the confirmed model (owned by the transcriber, freed when
+    // the batch worker drops it); for Apple it resolves the native helper. The
+    // Apple path never touches ModelService.
     let settings = state.settings.get();
-    let transcriber = Arc::new(WhisperFileTranscriber::new(
-        confirmed,
-        settings.speech_threshold,
-        settings.silence_endpoint_ms,
-    ));
+    let transcriber =
+        make_file_transcriber(settings.transcription_engine, &state.models, &settings)?;
 
     let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     state

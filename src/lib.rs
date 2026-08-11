@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod engine;
 pub mod models;
+pub mod platform;
 pub mod plugins;
 pub mod secrets;
 pub mod services;

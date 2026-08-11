@@ -21,7 +21,13 @@ export interface SettingsData {
   silence_endpoint_ms: number
   no_speech_thold: number
   transcription_language: string
+  transcription_engine: TranscriptionEngine
+  fast_results: boolean
+  apple_min_confidence: number
+  transcription_glossary: string[]
 }
+
+export type TranscriptionEngine = 'Whisper' | 'Apple'
 
 export interface ModelUiState {
   status: 'ready' | 'needs_download' | 'downloading' | 'error'

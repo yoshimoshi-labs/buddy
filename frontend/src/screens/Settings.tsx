@@ -14,6 +14,27 @@ import DisplaySection from '../components/settings/DisplaySection'
 import StorageSection from '../components/settings/StorageSection'
 import AdvancedSection from '../components/settings/AdvancedSection'
 
+// Shared by both engines (Whisper sets it via whisper.cpp's language param; Apple
+// resolves it to a SpeechAnalyzer locale). Kept here since the selector lives in
+// the Transcription Service section for both engines.
+const LANGUAGES = [
+  { value: 'auto', label: 'Auto-detect' },
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'it', label: 'Italian' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'nl', label: 'Dutch' },
+  { value: 'pl', label: 'Polish' },
+  { value: 'ru', label: 'Russian' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'hi', label: 'Hindi' },
+]
+
 interface Props {
   onToast: (msg: string) => void
 }
@@ -38,6 +59,9 @@ export default function Settings({ onToast }: Props) {
   const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus>({ anthropic: false, gemini: false, openai: false })
   const [ollamaEndpoint, setOllamaEndpoint] = useState<string | null>(null)
   const [pluginsList, setPluginsList] = useState<PluginConfig[]>([])
+  // The Apple engine only exists on macOS 26+; without it there is no engine
+  // choice to offer, so the selector is hidden and Whisper stays implicit.
+  const [appleAvailable, setAppleAvailable] = useState(false)
 
   useEffect(() => {
     backend.getModelStates().then(setModelStates)
@@ -46,6 +70,7 @@ export default function Settings({ onToast }: Props) {
     backend.getApiKeyStatus().then(setApiKeyStatus).catch(() => {})
     backend.getOllamaEndpoint().then(setOllamaEndpoint).catch(() => {})
     backend.getAllPlugins().then(setPluginsList).catch(() => {})
+    backend.appleTranscriptionAvailable().then(setAppleAvailable).catch(() => setAppleAvailable(false))
   }, [])
 
   useEffect(() => {
@@ -91,6 +116,15 @@ export default function Settings({ onToast }: Props) {
     if (!settings) return
     try {
       await update({ allow_preview: !settings.allow_preview })
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  async function handleToggleFastResults() {
+    if (!settings) return
+    try {
+      await update({ fast_results: !settings.fast_results })
     } catch (e) {
       onToast(String(e))
     }
@@ -231,6 +265,8 @@ export default function Settings({ onToast }: Props) {
     }
   }
 
+  const engine = settings?.transcription_engine ?? 'Whisper'
+  const language = settings?.transcription_language ?? 'en'
   const readyModels = modelStates.filter(m => m.state.status === 'ready')
   const selectedCount = settings?.selected_apps.length ?? 0
   const captureSummary = selectedCount === 0 ? 'None selected' : `${selectedCount} app${selectedCount > 1 ? 's' : ''}`
@@ -248,40 +284,84 @@ export default function Settings({ onToast }: Props) {
           </div>
           {expanded.transcriptionService && (
             <>
-              <div className="settings-section-header" style={{ cursor: 'default' }}>
-                <span className="settings-section-label">Models</span>
-              </div>
-              <ModelsSection
-                modelStates={modelStates}
-                confirmedModel={settings?.confirmed_model ?? ''}
-                previewModel={settings?.preview_model ?? 'moonshine-tiny'}
-                allowPreview={settings?.allow_preview ?? false}
-                onDownload={handleDownload}
-                onDelete={handleDelete}
-                onRemoveCustom={handleRemoveCustom}
-                onSaveCustom={handleSaveCustom}
-                onToast={onToast}
-              />
-              <div className="settings-section-header" style={{ cursor: 'default' }}>
-                <span className="settings-section-label">Transcription model</span>
-              </div>
-              <div className="settings-card">
-                <div className="storage-row">
-                  <span className="storage-label">Model</span>
+              {appleAvailable && (
+                <div className="settings-card storage-row">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span className="storage-label">Engine</span>
+                    <span className="ai-row-sub">Whisper (portable) or Apple on-device speech (macOS 26+)</span>
+                  </div>
                   <div className="settings-flex-gap" />
                   <select
                     className="storage-select"
-                    value={settings?.confirmed_model ?? ''}
-                    onChange={e => handleSwap(e.target.value)}
-                    disabled={readyModels.length === 0}
+                    value={engine}
+                    onChange={e => { void update({ transcription_engine: e.target.value as 'Whisper' | 'Apple' }) }}
                   >
-                    {readyModels.length === 0 && <option value="">No models installed</option>}
-                    {readyModels.map(m => (
-                      <option key={m.id} value={m.id}>{m.display}</option>
-                    ))}
+                    <option value="Whisper">Whisper</option>
+                    <option value="Apple">Apple</option>
                   </select>
                 </div>
+              )}
+
+              <div className="settings-card storage-row">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="storage-label">Language</span>
+                  <span className="ai-row-sub">Transcription language</span>
+                </div>
+                <div className="settings-flex-gap" />
+                <select
+                  className="storage-select"
+                  value={language}
+                  onChange={e => { void update({ transcription_language: e.target.value }) }}
+                >
+                  {LANGUAGES.map(l => (
+                    <option key={l.value} value={l.value}>{l.label}</option>
+                  ))}
+                </select>
               </div>
+
+              {/* Whisper-only: Apple's SpeechAnalyzer needs no downloadable model
+                  and does its own endpointing. */}
+              {engine === 'Whisper' && (
+                <>
+                  <div className="settings-section-header" style={{ cursor: 'default' }}>
+                    <span className="settings-section-label">Models</span>
+                  </div>
+                  <ModelsSection
+                    modelStates={modelStates}
+                    confirmedModel={settings?.confirmed_model ?? ''}
+                    previewModel={settings?.preview_model ?? 'moonshine-tiny'}
+                    allowPreview={settings?.allow_preview ?? false}
+                    onDownload={handleDownload}
+                    onDelete={handleDelete}
+                    onRemoveCustom={handleRemoveCustom}
+                    onSaveCustom={handleSaveCustom}
+                    onToast={onToast}
+                  />
+                  <div className="settings-section-header" style={{ cursor: 'default' }}>
+                    <span className="settings-section-label">Transcription model</span>
+                  </div>
+                  <div className="settings-card">
+                    <div className="storage-row">
+                      <span className="storage-label">Model</span>
+                      <div className="settings-flex-gap" />
+                      <select
+                        className="storage-select"
+                        value={settings?.confirmed_model ?? ''}
+                        onChange={e => handleSwap(e.target.value)}
+                        disabled={readyModels.length === 0}
+                      >
+                        {readyModels.length === 0 && <option value="">No models installed</option>}
+                        {readyModels.map(m => (
+                          <option key={m.id} value={m.id}>{m.display}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Preview applies to both engines: Whisper swaps in a small preview
+                  model, Apple emits volatile (partial) results. */}
               <div className="settings-section-header" style={{ cursor: 'default' }}>
                 <span className="settings-section-label">Allow Preview</span>
                 <div className="settings-flex-gap" />
@@ -290,7 +370,7 @@ export default function Settings({ onToast }: Props) {
                   onClick={handleToggleAllowPreview}
                 />
               </div>
-              {settings?.allow_preview && (
+              {settings?.allow_preview && engine === 'Whisper' && (
                 <div className="settings-card anim">
                   <div className="storage-row">
                     <span className="storage-label">Preview model</span>
@@ -309,19 +389,36 @@ export default function Settings({ onToast }: Props) {
                   </div>
                 </div>
               )}
-            </>
-          )}
-        </section>
 
-        {/* ── Advanced ────────────────────────────────────────────── */}
-        <section className="settings-section">
-          <div className="settings-section-header" onClick={() => toggleSection('advanced')}>
-            <span className="settings-section-label">Advanced</span>
-            <div className="settings-flex-gap" />
-            <span className={`settings-chevron${expanded.advanced ? ' open' : ''}`}>▶</span>
-          </div>
-          {expanded.advanced && (
-            <AdvancedSection />
+              {/* Apple-only: bias SpeechTranscriber toward responsiveness. */}
+              {engine === 'Apple' && (
+                <div className="settings-section-header" style={{ cursor: 'default' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span className="settings-section-label">Fast results</span>
+                    <span className="ai-row-sub">Lower latency, slightly less accurate finals</span>
+                  </div>
+                  <div className="settings-flex-gap" />
+                  <button
+                    className={`toggle-switch${settings?.fast_results ? ' toggle-switch--on' : ''}`}
+                    onClick={handleToggleFastResults}
+                  />
+                </div>
+              )}
+
+              {/* Advanced tuning for the active engine (VAD knobs for Whisper,
+                  confidence gate + glossary for Apple). */}
+              <div
+                className="settings-section-header"
+                onClick={() => toggleSection('advanced')}
+              >
+                <span className="settings-section-label">Advanced</span>
+                <div className="settings-flex-gap" />
+                <span className={`settings-chevron${expanded.advanced ? ' open' : ''}`}>▶</span>
+              </div>
+              {expanded.advanced && (
+                <AdvancedSection />
+              )}
+            </>
           )}
         </section>
 

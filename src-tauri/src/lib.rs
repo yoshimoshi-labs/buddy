@@ -60,6 +60,7 @@ pub fn run() {
             delete_thread,
             toggle_keychain_storage,
             open_system_settings,
+            apple_transcription_available,
             check_permissions,
             get_plugins,
             get_all_plugins,

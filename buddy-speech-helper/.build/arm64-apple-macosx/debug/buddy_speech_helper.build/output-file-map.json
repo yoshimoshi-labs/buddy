@@ -1,0 +1,12 @@
+{
+  "": {
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/primary.swiftdeps"
+  },
+  "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/Sources/buddy-speech-helper/main.swift": {
+    "dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/main.d",
+    "object": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/main.swift.o",
+    "swiftmodule": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/main~partial.swiftmodule",
+    "swift-dependencies": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/main.swiftdeps",
+    "diagnostics": "/Users/yash/Documents/workspace/buddy/buddy/buddy-speech-helper/.build/arm64-apple-macosx/debug/buddy_speech_helper.build/main.dia"
+  }
+}
