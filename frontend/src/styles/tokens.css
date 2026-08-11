@@ -8,6 +8,9 @@
   --field-border: rgba(0,0,0,0.10);
   --text: #1d1d1f;
   --subtext: #86868b;
+  /* Darker subtext for small (<14px) informational text that must clear WCAG AA
+     (4.5:1). Plain --subtext falls to ~3.2:1 on the light surfaces. */
+  --subtext-strong: #6b6b70;
   --hover: rgba(0,0,0,0.045);
   --danger: #ff3b30;
   --danger-hover: rgba(255,59,48,0.08);
@@ -31,6 +34,7 @@
   --field-border: rgba(255,255,255,0.12);
   --text: #f5f5f7;
   --subtext: #98989f;
+  --subtext-strong: #a1a1a8;
   --hover: rgba(255,255,255,0.055);
   --danger: #ff453a;
   --danger-hover: rgba(255,69,58,0.12);

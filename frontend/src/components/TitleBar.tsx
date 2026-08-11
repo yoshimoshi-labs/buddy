@@ -1,10 +1,12 @@
-import { Sun, Moon, Settings, Check } from 'lucide-react'
+import { Sun, Moon, Settings, Check, History } from 'lucide-react'
+import type { RecordingPhase } from '../session/types'
 import './TitleBar.css'
 
 type Tab = 'transcript' | 'files'
 
 interface Props {
   statusText: string
+  recordingPhase: RecordingPhase
   view: 'home' | 'settings' | 'sessions'
   activeTab: Tab
   dark: boolean
@@ -20,8 +22,9 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'files', label: 'Files' },
 ]
 
-export default function TitleBar({ statusText, view, activeTab, dark, onToggleDark, onSelectTab, onGoSettings, onGoSessions, onDone }: Props) {
+export default function TitleBar({ statusText, recordingPhase, view, activeTab, dark, onToggleDark, onSelectTab, onGoSettings, onGoSessions, onDone }: Props) {
   const isHome = view === 'home'
+  const capturing = recordingPhase !== 'idle'
   return (
     <div className="titlebar" data-tauri-drag-region>
       {/* Traffic light spacer — Tauri Overlay renders native buttons here */}
@@ -29,7 +32,15 @@ export default function TitleBar({ statusText, view, activeTab, dark, onToggleDa
 
       <div className="titlebar-title">
         <span className="titlebar-name">Buddy</span>
-        <span className="titlebar-status">{statusText}</span>
+        <span className="titlebar-status">
+          {capturing && (
+            <span
+              className={`titlebar-status-dot${recordingPhase === 'recording' ? ' titlebar-status-dot--live' : ''}`}
+              aria-hidden="true"
+            />
+          )}
+          {statusText}
+        </span>
       </div>
 
       <div className="titlebar-spacer" />
@@ -55,18 +66,20 @@ export default function TitleBar({ statusText, view, activeTab, dark, onToggleDa
 
       <div className="titlebar-actions">
         {isHome && (
-          <button className="titlebar-btn" onClick={onGoSessions}>Sessions</button>
+          <button className="titlebar-btn titlebar-btn--icon" onClick={onGoSessions} title="Sessions" aria-label="Sessions">
+            <History size={15} />
+          </button>
         )}
-        <button className="titlebar-btn titlebar-btn--icon" onClick={onToggleDark} title={dark ? 'Switch to light' : 'Switch to dark'}>
+        <button className="titlebar-btn titlebar-btn--icon" onClick={onToggleDark} title={dark ? 'Switch to light' : 'Switch to dark'} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}>
           {dark ? <Sun size={15} /> : <Moon size={15} />}
         </button>
         {isHome && (
-          <button className="titlebar-btn titlebar-btn--icon" onClick={onGoSettings} title="Settings">
+          <button className="titlebar-btn titlebar-btn--icon" onClick={onGoSettings} title="Settings" aria-label="Settings">
             <Settings size={15} />
           </button>
         )}
         {!isHome && (
-          <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onDone} title="Done"><Check size={15} /></button>
+          <button className="titlebar-btn titlebar-btn--accent titlebar-btn--icon" onClick={onDone} title="Done" aria-label="Done"><Check size={15} /></button>
         )}
       </div>
     </div>

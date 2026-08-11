@@ -6,7 +6,7 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, confirm } from '@tauri-apps/plugin-dialog'
 import type { PluginConfig } from '../plugins/types'
 import type { SessionEvent, SessionSnapshot, SessionMeta, FileJobDto } from '../session/types'
 import type {
@@ -83,6 +83,12 @@ export async function pickWavFiles(): Promise<string[]> {
   })
   if (result === null) return []
   return Array.isArray(result) ? result : [result]
+}
+
+/** Native macOS confirmation sheet for an irreversible action. Resolves true
+ * when the user chooses the destructive button. */
+export function confirmDestructive(message: string, okLabel: string): Promise<boolean> {
+  return confirm(message, { title: 'Buddy', kind: 'warning', okLabel, cancelLabel: 'Cancel' })
 }
 
 /** Native folder picker for the export output directory (`null` if cancelled). */

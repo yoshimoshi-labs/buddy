@@ -1,64 +1,222 @@
 .sessions-screen {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   flex: 1;
   min-height: 0;
   background: var(--content);
   overflow: hidden;
 }
 
-/* ─── list pane ────────────────────────────────────────────────────────────── */
+/* ─── index (master list) ────────────────────────────────────────────────── */
 
-.sessions-list {
+.sessions-index {
+  flex: 0 0 300px;
+  /* Pin the width: a long, nowrap match snippet would otherwise raise this flex
+     item's automatic min-content size and let the column grow past 300px. */
+  min-width: 0;
+  max-width: 300px;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.sessions-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 12px 14px 10px;
+  -webkit-app-region: no-drag;
+}
+
+.sessions-search-icon {
+  position: absolute;
+  left: 24px;
+  color: var(--subtext);
+  pointer-events: none;
+}
+
+.sessions-search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  padding: 6px 10px 6px 30px;
+  outline: none;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.sessions-search-input::placeholder { color: var(--subtext); }
+
+.sessions-search-input:focus {
+  border-color: var(--accent);
+  background: var(--card);
+}
+
+.sessions-index-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px;
-  gap: 8px;
+  scrollbar-gutter: stable;
+  padding: 2px 8px 12px;
 }
 
-.sessions-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--subtext);
-  font-size: 14px;
+/* ─── multi-select (bulk delete) ─────────────────────────────────────────── */
+
+.sessions-select-toggle {
+  flex-shrink: 0;
+  margin-left: 4px;
+  margin-right: -4px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background 0.1s ease;
 }
 
-/* ─── session row ──────────────────────────────────────────────────────────── */
+.sessions-select-toggle:hover { background: var(--hover); }
 
-.session-row {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
+.sessions-select-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
-.session-row-header {
+.sessions-bulkbar {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 7px 14px 9px;
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: no-drag;
+}
+
+.sessions-bulk-all {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 0;
   cursor: pointer;
-  user-select: none;
 }
 
-.session-row-header:hover {
-  background: var(--hover);
-}
+.sessions-bulk-all:disabled { color: var(--subtext); cursor: default; }
 
-.session-row-meta {
+.sessions-bulk-count {
   flex: 1;
-  min-width: 0;
+  font-size: 12px;
+  color: var(--subtext);
+}
+
+.sessions-bulk-delete {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--danger);
+  background: transparent;
+  border: 1px solid var(--danger);
+  border-radius: 7px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.sessions-bulk-delete:hover:not(:disabled) { background: var(--danger-hover); }
+
+.sessions-bulk-delete:disabled {
+  color: var(--subtext);
+  border-color: var(--field-border);
+  cursor: default;
+}
+
+/* In select mode the checkbox sits at the left; shift the row's text over so it
+   doesn't collide with the existing stacked title/sub/snippet. */
+.sessions-row--selectable { position: relative; padding-left: 34px; }
+
+.sessions-check {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--field);
+  color: #fff;
+}
+
+.sessions-check--on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.sessions-row--checked,
+.sessions-row--checked:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* ─── recency groups ─────────────────────────────────────────────────────── */
+
+.sessions-group { margin-bottom: 6px; }
+
+.sessions-group-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--subtext);
+  padding: 10px 8px 5px;
+  background: linear-gradient(var(--sidebar) 72%, transparent);
+}
+
+.sessions-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  transition: background 0.1s ease;
 }
 
-.session-row-title {
+.sessions-row:hover { background: var(--hover); }
+
+.sessions-row:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Native-style selection: an accent-tinted fill, not a heavy left border. */
+.sessions-row--active,
+.sessions-row--active:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.sessions-row-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
@@ -67,39 +225,159 @@
   text-overflow: ellipsis;
 }
 
-.session-row-title-input {
-  font: inherit;
+.sessions-row--active .sessions-row-title { color: var(--accent); }
+
+.sessions-row-sub {
+  font-size: 11px;
+  color: var(--subtext-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transcript-match excerpt: one quiet line under the meta, the hit highlighted
+   in an accent tint so it's obvious why the row surfaced. */
+.sessions-row-snippet {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--subtext-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessions-row-hit {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 0 1px;
+}
+
+.sessions-index-empty-sub .sessions-spinner {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 5px;
+}
+
+.sessions-index-empty {
+  padding: 40px 18px;
+  text-align: center;
+}
+
+.sessions-index-empty-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--accent);
-  border-radius: 5px;
-  padding: 1px 6px;
-  outline: none;
-  width: 100%;
-  min-width: 0;
+  margin: 0 0 6px;
 }
 
-.session-row-subtitle {
-  font-size: 11px;
+.sessions-index-empty-sub {
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--subtext);
+  margin: 0;
 }
 
-.session-row-actions {
+/* ─── detail (reading pane) ──────────────────────────────────────────────── */
+
+.sessions-detail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--content);
+}
+
+.sessions-detail-placeholder {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  color: var(--subtext);
+  font-size: 13px;
+}
+
+.sessions-detail-header {
   flex-shrink: 0;
+  padding: 16px 28px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Back to the index — only meaningful in the single-pane (narrow) layout. */
+.sessions-back {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 8px -6px;
+  padding: 3px 8px 3px 4px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.sessions-back:hover { background: var(--hover); }
+
+.sessions-detail-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+
+.sessions-detail-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  margin: 0;
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+
+.sessions-detail-title-input {
+  font: inherit;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 1px 7px;
+  margin: -2px 0;
+  outline: none;
+  width: 100%;
+  max-width: 460px;
+}
+
+.sessions-detail-meta {
+  font-size: 12px;
+  color: var(--subtext-strong);
+  margin: 0;
+}
+
+.sessions-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
   -webkit-app-region: no-drag;
 }
 
-.session-action-btn {
+/* ── detail action buttons (DESIGN.md button grammar) ── */
+.sn-btn {
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
-  padding: 4px 10px;
-  border-radius: 6px;
+  padding: 5px 13px;
+  border-radius: 7px;
   border: 1px solid var(--field-border);
   background: var(--field);
   color: var(--text);
@@ -107,66 +385,198 @@
   transition: background 0.1s ease;
 }
 
-.session-action-btn:hover {
-  background: var(--hover);
+.sn-btn:hover { background: var(--hover); }
+
+.sn-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
-.session-action-btn--danger {
+.sn-btn--accent {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+  transition: filter 0.1s ease;
+}
+
+.sn-btn--accent:hover {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+
+.sn-btn--danger { color: var(--text); }
+
+.sn-btn--danger:hover {
+  background: var(--danger-hover);
   border-color: var(--danger);
   color: var(--danger);
-  background: transparent;
 }
 
-.session-action-btn--danger:hover {
-  background: var(--danger-hover);
-}
-
-.session-chevron {
-  font-size: 10px;
-  color: var(--subtext);
-  transition: transform 0.15s ease;
-  flex-shrink: 0;
-}
-
-.session-chevron--open {
-  transform: rotate(90deg);
-}
-
-/* ─── expanded transcript ──────────────────────────────────────────────────── */
-
-.session-transcript {
-  border-top: 1px solid var(--border);
-  padding: 12px 16px;
-  max-height: 360px;
+.sessions-detail-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  background: var(--content);
+  padding: 20px 28px 40px;
 }
 
-.session-transcript-loading {
-  color: var(--subtext);
-  font-size: 13px;
-}
-
-.session-transcript-entries {
+.sessions-detail-loading {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.session-transcript-entry {
-  font-size: 13px;
-  color: var(--text);
-  line-height: 1.5;
-}
-
-.session-transcript-entry-speaker {
-  font-weight: 600;
-  margin-right: 6px;
+  align-items: center;
+  gap: 8px;
   color: var(--subtext);
+  font-size: 13px;
+  padding: 8px 0;
 }
 
-.session-transcript-empty {
+.sessions-spinner {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: sn-spin 0.7s linear infinite;
+}
+
+@keyframes sn-spin { to { transform: rotate(360deg); } }
+
+.sessions-detail-empty,
+.sn-detail-empty {
   color: var(--subtext);
   font-size: 13px;
   font-style: italic;
+}
+
+/* ─── transcript entries (mirrors the live transcript's pill rhythm) ─────── */
+
+.sn-entries {
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  animation: sn-fade 0.2s ease;
+}
+
+@keyframes sn-fade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.sn-entry-group { display: flex; flex-direction: column; }
+
+.sn-entry {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  padding: 6px 0;
+}
+
+.sn-pill {
+  flex: 0 0 60px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 3px 0;
+  border-radius: 6px;
+}
+
+.sn-pill--you { color: var(--speaker-you); background: var(--speaker-you-bg); }
+.sn-pill--them { color: var(--speaker-them); background: var(--speaker-them-bg); }
+.sn-pill--other { color: var(--subtext); background: color-mix(in srgb, var(--subtext) 13%, transparent); }
+.sn-pill--note { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+
+.sn-entry-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sn-entry-text--note { color: var(--subtext); font-style: italic; }
+
+/* ─── AI thread card (signature component, read-only) ────────────────────── */
+
+.sn-thread {
+  margin: 6px 0 10px 74px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--accent) 5%, var(--card));
+  padding: 10px 12px;
+}
+
+.sn-thread-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sn-thread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.sn-thread-plugin {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sn-thread-provider {
+  font-size: 11px;
+  color: var(--subtext);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.sn-thread-prompt {
+  font-size: 12px;
+  color: var(--subtext);
+  font-style: italic;
+  margin: 0 0 6px;
+}
+
+.sn-thread-body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.sn-thread-line { margin-bottom: 2px; }
+
+.sn-thread-line--bullet {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.sn-thread-bullet {
+  color: var(--accent);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+/* ─── single-pane collapse (narrow window) ───────────────────────────────── */
+
+@media (max-width: 719px) {
+  .sessions-index { flex-basis: 100%; border-right: none; }
+
+  /* Show one pane at a time, chosen by data-pane. */
+  .sessions-screen[data-pane='index'] .sessions-detail { display: none; }
+  .sessions-screen[data-pane='detail'] .sessions-index { display: none; }
+
+  .sessions-back { display: inline-flex; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-entries { animation: none; }
+  .sessions-spinner { animation: none; }
 }

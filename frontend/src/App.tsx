@@ -69,6 +69,7 @@ export default function App() {
     <div className="app" data-theme={dark ? 'dark' : undefined}>
       <TitleBar
         statusText={statusText}
+        recordingPhase={recordingPhase}
         view={view}
         activeTab={tab}
         dark={dark}
