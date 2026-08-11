@@ -226,51 +226,98 @@
   flex-shrink: 0;
 }
 
-/* Icon-only circle buttons */
-.ctrl-icon-btn {
-  width: 44px;
-  height: 44px;
+/* ── Unified control capsule ──
+   One floating instrument (single surface, single shadow, hairline-divided
+   segments) rather than a scatter of individually-shadowed circles. */
+.ctrl-capsule {
+  display: flex;
+  align-items: stretch;
+  height: 46px;
+  background: var(--toolbar);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--border);
+  border-radius: 23px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.ctrl-seg {
+  font: inherit;
   border: none;
-  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-  transition: filter 0.1s;
+  gap: 9px;
+  min-width: 48px;
+  padding: 0 16px;
+  position: relative;
+  transition: background 0.12s;
 }
 
-.ctrl-icon-btn:hover {
+/* Hairline divider between adjacent segments. */
+.ctrl-seg + .ctrl-seg::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: var(--border);
+}
+
+.ctrl-seg:hover {
+  background: var(--hover);
+}
+
+/* Primary (idle Start) — the one accent-filled control per the One-Primary rule. */
+.ctrl-seg--primary {
+  background: var(--accent);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 20px;
+}
+
+.ctrl-seg--primary:hover {
+  background: var(--accent);
   filter: brightness(1.06);
 }
 
-.ctrl-icon-btn--accent {
-  background: var(--accent);
-}
-
-.ctrl-icon-btn--pause {
-  background: var(--recording);
-}
-
-.ctrl-icon-btn--resume {
-  background: var(--success);
-}
-
-.ctrl-icon-btn--stop {
-  background: var(--danger);
-}
-
-.ctrl-icon-btn--field {
-  background: var(--field);
-  border: 1px solid var(--field-border);
-  color: var(--text);
-  font-size: 20px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-}
-
-.ctrl-icon-btn--field:hover {
-  background: var(--hover);
+.ctrl-seg--primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
   filter: none;
+}
+
+/* Transport semantics carried by the glyph color, not a full fill. */
+.ctrl-seg--pause { color: var(--recording); }
+.ctrl-seg--resume { color: var(--success); }
+.ctrl-seg--stop { color: var(--danger); }
+
+.icon-reset {
+  font-size: 19px;
+  line-height: 1;
+}
+
+/* Responses show/hide caret (drawn, not a glyph). */
+.ctrl-caret {
+  width: 8px;
+  height: 8px;
+  border-right: 1.5px solid var(--subtext);
+  border-bottom: 1.5px solid var(--subtext);
+  transform: rotate(45deg);
+  margin-top: -3px;
+  transition: transform 0.15s ease;
+}
+
+.ctrl-caret--collapsed {
+  transform: rotate(-45deg);
+  margin-top: 0;
+  margin-left: -2px;
 }
 
 /* Pause icon (two bars) */
@@ -283,7 +330,7 @@
   width: 4px;
   height: 15px;
   border-radius: 1.5px;
-  background: #fff;
+  background: currentColor;
 }
 
 /* Play/resume icon (triangle) */
@@ -292,7 +339,7 @@
   height: 0;
   border-style: solid;
   border-width: 8px 0 8px 13px;
-  border-color: transparent transparent transparent #fff;
+  border-color: transparent transparent transparent currentColor;
   margin-left: 2px;
 }
 
@@ -301,7 +348,7 @@
   width: 14px;
   height: 14px;
   border-radius: 2.5px;
-  background: #fff;
+  background: currentColor;
 }
 
 /* Export icon */

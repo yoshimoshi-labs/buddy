@@ -3,6 +3,7 @@ import { useSettings } from '../../hooks/useSettings'
 export default function DisplaySection() {
   const { settings, update } = useSettings()
   const transcriptVariant = settings?.transcript_variant ?? 'toolbar'
+  const collapseSpeakerRuns = settings?.collapse_speaker_runs ?? true
   const allowEditing = settings?.allow_editing ?? false
   const pluginRender = settings?.plugin_render ?? 'inline'
   const micLabel = settings?.mic_label ?? 'MIC'
@@ -23,6 +24,20 @@ export default function DisplaySection() {
           <option value="toolbar">Toolbar</option>
           <option value="minimal">Minimal</option>
         </select>
+      </div>
+      <div className="settings-card storage-row" style={{ marginTop: 1 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span className="storage-label">Group speaker labels</span>
+          <span className="ai-row-sub">Hide the pill on consecutive lines from the same speaker</span>
+        </div>
+        <div className="settings-flex-gap" />
+        <button
+          className={`toggle-switch${collapseSpeakerRuns ? ' toggle-switch--on' : ''}`}
+          role="switch"
+          aria-checked={collapseSpeakerRuns}
+          aria-label="Group speaker labels"
+          onClick={() => { void update({ collapse_speaker_runs: !collapseSpeakerRuns }) }}
+        />
       </div>
       <div className="settings-card storage-row" style={{ marginTop: 1 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

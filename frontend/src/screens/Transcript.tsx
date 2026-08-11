@@ -29,6 +29,7 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
   const { settings } = useSettings()
   const variant = settings?.transcript_variant ?? 'toolbar'
   const allowEditing = settings?.allow_editing ?? false
+  const collapseSpeakerRuns = settings?.collapse_speaker_runs ?? true
   const micLabel = settings?.mic_label ?? 'MIC'
   const systemLabel = settings?.system_label ?? 'SYSTEM'
   const {
@@ -418,6 +419,9 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                 }
 
                 // transcript item
+                const prev = items[lineIndex - 1]
+                const continuesSpeaker = prev?.kind === 'transcript' && prev.speaker === item.speaker
+                const isLiveTail = isLive && lineIndex === items.length - 1 && item.state === 'provisional'
                 return (
                   <div key={item.id}>
                     <TranscriptLine
@@ -428,6 +432,9 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
                       isSelected={isSelected}
                       showActionBar={showActionBar}
                       allowEditing={allowEditing}
+                      continuesSpeaker={continuesSpeaker}
+                      collapsePill={collapseSpeakerRuns}
+                      isLiveTail={isLiveTail}
                       plugins={plugins}
                       threads={lineThreads}
                       threadCount={lineThreadCount}
@@ -466,53 +473,60 @@ export default function Transcript({ onToast, onPhaseChange, onWordCountChange, 
 
       {showControls && (
         <div className="ctrl-bar" style={{ bottom: ctrlBottom }}>
-          {threads.length > 0 && (
-            <button
-              className="ctrl-icon-btn ctrl-icon-btn--field"
-              onClick={() => setAllResponsesCollapsed(c => !c)}
-              title={allResponsesCollapsed ? 'Show all responses' : 'Hide all responses'}
-            >
-              {allResponsesCollapsed ? '▸' : '▾'}
-            </button>
-          )}
-          {!isLive && !isPaused && (
-            <button className="ctrl-start-pill" onClick={handleStart} disabled={recordingBlocked} title={recordingBlocked ? 'A file transcription batch is running' : undefined}>
-              <span className="ctrl-dot" />
-              Start
-            </button>
-          )}
-          {isLive && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--pause" onClick={togglePause} title="Pause">
-              <span className="icon-pause">
-                <span />
-                <span />
-              </span>
-            </button>
-          )}
-          {isPaused && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--resume" onClick={togglePause} title="Resume">
-              <span className="icon-play" />
-            </button>
-          )}
-          {showStop && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--stop" onClick={handleStop} title="Stop">
-              <span className="icon-stop" />
-            </button>
-          )}
-          {showResetExport && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--field" onClick={handleReset} title="Reset transcript">
-              ↺
-            </button>
-          )}
-          {showResetExport && (
-            <button className="ctrl-icon-btn ctrl-icon-btn--field" onClick={handleExport} title="Export transcript">
-              <span className="icon-export">
-                <span className="icon-export-arrow" />
-                <span className="icon-export-chevron" />
-                <span className="icon-export-base" />
-              </span>
-            </button>
-          )}
+          <div className={`ctrl-capsule${isLive ? ' ctrl-capsule--live' : ''}`}>
+            {!isLive && !isPaused && (
+              <button
+                className="ctrl-seg ctrl-seg--primary"
+                onClick={handleStart}
+                disabled={recordingBlocked}
+                title={recordingBlocked ? 'A file transcription batch is running' : undefined}
+              >
+                <span className="ctrl-dot" />
+                Start
+              </button>
+            )}
+            {isLive && (
+              <button className="ctrl-seg ctrl-seg--pause" onClick={togglePause} title="Pause">
+                <span className="icon-pause">
+                  <span />
+                  <span />
+                </span>
+              </button>
+            )}
+            {isPaused && (
+              <button className="ctrl-seg ctrl-seg--resume" onClick={togglePause} title="Resume">
+                <span className="icon-play" />
+              </button>
+            )}
+            {showStop && (
+              <button className="ctrl-seg ctrl-seg--stop" onClick={handleStop} title="Stop">
+                <span className="icon-stop" />
+              </button>
+            )}
+            {showResetExport && (
+              <button className="ctrl-seg" onClick={handleReset} title="Reset transcript">
+                <span className="icon-reset">↺</span>
+              </button>
+            )}
+            {showResetExport && (
+              <button className="ctrl-seg" onClick={handleExport} title="Export transcript">
+                <span className="icon-export">
+                  <span className="icon-export-arrow" />
+                  <span className="icon-export-chevron" />
+                  <span className="icon-export-base" />
+                </span>
+              </button>
+            )}
+            {threads.length > 0 && (
+              <button
+                className="ctrl-seg ctrl-seg--icon"
+                onClick={() => setAllResponsesCollapsed(c => !c)}
+                title={allResponsesCollapsed ? 'Show all responses' : 'Hide all responses'}
+              >
+                <span className={`ctrl-caret${allResponsesCollapsed ? ' ctrl-caret--collapsed' : ''}`} />
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -13,6 +13,10 @@ export interface SettingsData {
   default_plugin_id: string | null
   allow_editing: boolean
   transcript_variant: 'toolbar' | 'minimal'
+  /** Collapse the speaker pill on consecutive same-speaker lines so a run reads
+   * as one voice. Optional/forward-compatible: the backend may not yet persist
+   * it, in which case the frontend default applies. */
+  collapse_speaker_runs?: boolean
   disabled_plugins: string[]
   use_keychain: boolean
   mic_label: string

@@ -93,6 +93,10 @@ pub struct Settings {
     pub allow_editing: bool,
     #[serde(default = "default_transcript_variant")]
     pub transcript_variant: String,
+    /// Collapse the speaker pill on consecutive same-speaker lines so a run
+    /// reads as one voice. Defaults on.
+    #[serde(default = "default_collapse_speaker_runs")]
+    pub collapse_speaker_runs: bool,
     #[serde(default)]
     pub disabled_plugins: Vec<String>,
     #[serde(default)]
@@ -151,6 +155,10 @@ fn default_transcript_variant() -> String {
     "toolbar".to_string()
 }
 
+fn default_collapse_speaker_runs() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -171,6 +179,7 @@ impl Default for Settings {
             default_plugin_id: None,
             allow_editing: false,
             transcript_variant: default_transcript_variant(),
+            collapse_speaker_runs: default_collapse_speaker_runs(),
             disabled_plugins: Vec::new(),
             allow_preview: false,
             use_keychain: false,

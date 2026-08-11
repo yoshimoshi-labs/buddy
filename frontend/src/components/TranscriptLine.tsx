@@ -13,6 +13,12 @@ interface Props {
   isSelected?: boolean
   showActionBar?: boolean
   allowEditing?: boolean
+  /** This line continues a run from the same speaker as the line above. */
+  continuesSpeaker?: boolean
+  /** Collapse the speaker pill on continued lines (setting-driven). */
+  collapsePill?: boolean
+  /** The most recent line while recording — the live edge where text arrives. */
+  isLiveTail?: boolean
   plugins?: PluginConfig[]
   threads?: ActiveThread[]
   threadCount?: number
@@ -40,6 +46,9 @@ export default function TranscriptLine({
   isSelected = false,
   showActionBar = false,
   allowEditing = false,
+  continuesSpeaker = false,
+  collapsePill = false,
+  isLiveTail = false,
   plugins = [],
   threads = [],
   threadCount = 0,
@@ -55,14 +64,28 @@ export default function TranscriptLine({
   const { color, background: pillBg } = speakerStyle(item.speaker)
   const displayLabel = speakerLabel ?? item.speaker
   const isProvisional = item.state === 'provisional'
-  const textStyle = {
-    opacity: isProvisional ? 0.55 : 1,
-    fontStyle: isProvisional ? 'italic' : 'normal',
-  } as const
+  const pillCollapsed = collapsePill && continuesSpeaker
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  // The "settle": when the fast preview pass is replaced by the confirmed pass,
+  // play a one-shot resolve on the text (blur → crisp) so words feel like they
+  // lock in rather than snap-swap. Detect the provisional→confirmed edge.
+  const prevStateRef = useRef(item.state)
+  const [settling, setSettling] = useState(false)
+  useEffect(() => {
+    if (prevStateRef.current === 'provisional' && item.state === 'confirmed') {
+      setSettling(true)
+    }
+    prevStateRef.current = item.state
+  }, [item.state])
+
+  const textClass = (base: string) =>
+    `${base}${isProvisional ? ' tl-text--prov' : ''}${settling ? ' tl-text--settle' : ''}`
+
+  const liveCaret = isLiveTail ? <span className="tl-caret" aria-hidden="true" /> : null
 
   useEffect(() => {
     if (editing && textareaRef.current) {
@@ -123,9 +146,18 @@ export default function TranscriptLine({
       className="tl-toolbar"
       onDoubleClick={handleDoubleClick}
     >
-      <span className="tl-pill" style={{ background: pillBg, color }}>
-        {displayLabel}
-      </span>
+      {pillCollapsed ? (
+        <span className="tl-pill tl-pill--cont" title={displayLabel}>
+          <span className="tl-pill-dot" style={{ background: color }} />
+        </span>
+      ) : (
+        <span
+          className={`tl-pill${isProvisional ? ' tl-pill--prov' : ''}`}
+          style={{ background: pillBg, color }}
+        >
+          {displayLabel}
+        </span>
+      )}
       {editing ? (
         <textarea
           ref={textareaRef}
@@ -137,14 +169,23 @@ export default function TranscriptLine({
           onClick={e => e.stopPropagation()}
         />
       ) : (
-        <span className="tl-text" style={textStyle}>{item.text}</span>
+        <span
+          className={textClass('tl-text')}
+          onAnimationEnd={() => setSettling(false)}
+        >{item.text}{liveCaret}</span>
       )}
       {threadBadge}
       {deleteBtn}
     </div>
   ) : (
     <div className="tl-minimal" onDoubleClick={handleDoubleClick}>
-      <div className="tl-speaker-label" style={{ color }}>{displayLabel}</div>
+      {pillCollapsed ? (
+        <div className="tl-speaker-label tl-speaker-label--cont" title={displayLabel}>
+          <span className="tl-pill-dot" style={{ background: color }} />
+        </div>
+      ) : (
+        <div className={`tl-speaker-label${isProvisional ? ' tl-speaker-label--prov' : ''}`} style={{ color }}>{displayLabel}</div>
+      )}
       {editing ? (
         <textarea
           ref={textareaRef}
@@ -156,7 +197,10 @@ export default function TranscriptLine({
           onClick={e => e.stopPropagation()}
         />
       ) : (
-        <div className="tl-text-minimal" style={textStyle}>{item.text}</div>
+        <div
+          className={textClass('tl-text-minimal')}
+          onAnimationEnd={() => setSettling(false)}
+        >{item.text}{liveCaret}</div>
       )}
       {threadBadge}
       {deleteBtn}

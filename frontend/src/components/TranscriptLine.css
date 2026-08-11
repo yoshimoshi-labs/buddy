@@ -15,6 +15,30 @@
   text-transform: uppercase;
   padding: 3px 0;
   border-radius: 6px;
+  transition: opacity 0.18s ease;
+}
+
+/* Provisional pill reads a touch quieter than a locked-in one. */
+.tl-pill--prov {
+  opacity: 0.6;
+}
+
+/* Continued line in a same-speaker run: the badge collapses to a faint
+   speaker-colored tick so the voice stays legible without a stack of
+   identical pills. Column width is preserved so text stays aligned. */
+.tl-pill--cont {
+  background: transparent !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.tl-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  opacity: 0.45;
 }
 
 .tl-text {
@@ -23,7 +47,43 @@
   font-size: 15px;
   line-height: 1.5;
   color: var(--text);
-  transition: opacity 0.1s;
+  transition: opacity 0.18s ease;
+}
+
+/* Preview (provisional) text: quiet and clearly not-yet-final, carried by
+   opacity rather than italic (italic reads as emphasis on system UI). */
+.tl-text--prov,
+.tl-text-minimal.tl-text--prov {
+  opacity: 0.5;
+}
+
+/* The settle: confirmed text resolves from a faint blur to crisp, so the
+   correction feels like words coming into focus rather than a hard swap. */
+.tl-text--settle {
+  animation: budsettle 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@keyframes budsettle {
+  from { opacity: 0.5; filter: blur(1.4px); }
+  to   { opacity: 1;   filter: blur(0); }
+}
+
+/* Live edge: a soft caret at the tail of the most recent line while recording,
+   signalling that text is actively arriving. */
+.tl-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: budcaret 1.1s ease-in-out infinite;
+}
+
+@keyframes budcaret {
+  0%, 100% { opacity: 0.9; }
+  50%      { opacity: 0.15; }
 }
 
 .tl-minimal {
@@ -39,16 +99,41 @@
   margin-bottom: 3px;
 }
 
+.tl-speaker-label--prov {
+  opacity: 0.6;
+}
+
+.tl-speaker-label--cont {
+  display: flex;
+  align-items: center;
+  margin-bottom: 3px;
+  height: 13px;
+}
+
 .tl-text-minimal {
   font-size: 16px;
   line-height: 1.5;
   color: var(--text);
-  transition: opacity 0.1s;
+  transition: opacity 0.18s ease;
 }
 
 @keyframes budfade {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-toolbar,
+  .tl-minimal {
+    animation: none;
+  }
+  .tl-text--settle {
+    animation: none;
+  }
+  .tl-caret {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 .tl-edit-textarea {
