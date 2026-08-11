@@ -582,11 +582,14 @@ pub struct FileJobDto {
 
 /// One entry in the watched-folder activity log, projected for the frontend.
 /// Mirrors [`FileJobDto`] but keyed by source `path` (the watcher has no stable
-/// queue index — files arrive over time). `status` is `queued` | `running` |
-/// `done` | `failed`; the optional fields carry the payload for the active
-/// status (`progress` for `running`, `output` for `done`, `error` for `failed`).
+/// queue index — files arrive over time) and tagged with `rule_id` so the UI can
+/// nest it under its owning rule. `status` is `queued` | `running` | `done` |
+/// `failed`; the optional fields carry the payload for the active status
+/// (`progress` for `running`, `output` for `done`, `error` for `failed`).
 #[derive(Debug, Clone, Serialize)]
 pub struct WatchEntryDto {
+    /// The watch rule that produced this entry.
+    pub rule_id: String,
     pub path: String,
     pub name: String,
     pub status: String,
@@ -598,18 +601,25 @@ pub struct WatchEntryDto {
     pub error: Option<String>,
 }
 
-/// The watched-folder state, for initial UI hydration. Live changes to
-/// `entries` arrive as [`SessionEvent::WatchEntryUpdate`].
+/// One watch rule and its activity, for initial UI hydration. Live changes to
+/// `entries` arrive as [`SessionEvent::WatchEntryUpdate`] (routed by `rule_id`).
+#[derive(Debug, Clone, Serialize)]
+pub struct WatchRuleDto {
+    pub id: String,
+    pub name: String,
+    pub input: String,
+    pub output: String,
+    pub format: String,
+    pub enabled: bool,
+    /// This rule's activity log, most-recent-first (bounded).
+    pub entries: Vec<WatchEntryDto>,
+}
+
+/// The full watched-folder state, for initial UI hydration: the user's rules,
+/// each carrying its own activity log.
 #[derive(Debug, Clone, Serialize)]
 pub struct FolderWatchDto {
-    pub enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output: Option<String>,
-    pub format: String,
-    /// Most-recent-first activity log (bounded).
-    pub entries: Vec<WatchEntryDto>,
+    pub rules: Vec<WatchRuleDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]

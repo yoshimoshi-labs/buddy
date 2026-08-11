@@ -1,57 +1,49 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as backend from '../lib/backend'
-import type { WatchEntryDto } from '../session/types'
+import type { WatchRuleDto } from '../session/types'
 
 export interface FolderWatch {
-  /** Whether the watcher is currently active. */
-  enabled: boolean
-  /** The configured input/output folders (null until first configured). */
-  input: string | null
-  output: string | null
-  format: 'txt' | 'md'
-  /** Most-recent-first activity log. */
-  entries: WatchEntryDto[]
-  /** Persist config and enable/disable the watcher. Rejects on invalid folders. */
-  setConfig: (
-    input: string,
-    output: string,
-    format: 'txt' | 'md',
-    enabled: boolean,
+  /** All configured watch rules, each with its own activity log. */
+  rules: WatchRuleDto[]
+  /** Create a rule for input → output. Rejects on invalid folders. */
+  addRule: (input: string, output: string, format: 'txt' | 'md') => Promise<WatchRuleDto>
+  /** Rename a rule (folder/format edits are rejected while it's enabled). */
+  updateRule: (
+    id: string,
+    patch: { name?: string; input?: string; output?: string; format?: 'txt' | 'md' },
   ) => Promise<void>
+  /** Pause or resume a rule. */
+  toggleRule: (id: string, enabled: boolean) => Promise<void>
+  /** Delete a rule and its activity log. */
+  deleteRule: (id: string) => Promise<void>
 }
 
 /**
  * Owns the watched-folder state. Hydrates from `get_folder_watch` on mount and
  * stays live off the shared `session-event` stream (`watch-entry-update`) — the
- * frontend never polls.
+ * frontend never polls. Each activity entry carries its `rule_id`, so a live
+ * update is routed into the log of its owning rule.
  *
- * Instantiated once at the app root so both the Files screen (config + log) and
- * anything that needs the enabled flag see the same source of truth.
+ * Instantiated once at the app root so the Files screen sees one source of truth.
  */
 export function useFolderWatch(): FolderWatch {
-  const [enabled, setEnabled] = useState(false)
-  const [input, setInput] = useState<string | null>(null)
-  const [output, setOutput] = useState<string | null>(null)
-  const [format, setFormat] = useState<'txt' | 'md'>('txt')
-  const [entries, setEntries] = useState<WatchEntryDto[]>([])
+  const [rules, setRules] = useState<WatchRuleDto[]>([])
 
   useEffect(() => {
     backend.getFolderWatch()
-      .then(w => {
-        setEnabled(w.enabled)
-        setInput(w.input ?? null)
-        setOutput(w.output ?? null)
-        setFormat(w.format)
-        setEntries(w.entries)
-      })
+      .then(w => setRules(w.rules))
       .catch(e => console.error('get_folder_watch failed:', e))
 
     const unlisten = backend.onSessionEvent(ev => {
       if (ev.kind === 'watch-entry-update') {
-        setEntries(prev => {
-          const rest = prev.filter(e => e.path !== ev.entry.path)
-          return [ev.entry, ...rest]
-        })
+        const entry = ev.entry
+        setRules(prev =>
+          prev.map(rule => {
+            if (rule.id !== entry.rule_id) return rule
+            const rest = rule.entries.filter(e => e.path !== entry.path)
+            return { ...rule, entries: [entry, ...rest] }
+          }),
+        )
       }
     })
 
@@ -60,21 +52,47 @@ export function useFolderWatch(): FolderWatch {
     }
   }, [])
 
-  const setConfig = useCallback(
-    async (
-      nextInput: string,
-      nextOutput: string,
-      nextFormat: 'txt' | 'md',
-      nextEnabled: boolean,
-    ) => {
-      await backend.setFolderWatch(nextInput, nextOutput, nextFormat, nextEnabled)
-      setInput(nextInput || null)
-      setOutput(nextOutput || null)
-      setFormat(nextFormat)
-      setEnabled(nextEnabled)
+  const addRule = useCallback(
+    async (input: string, output: string, format: 'txt' | 'md') => {
+      const rule = await backend.addWatchRule(input, output, format)
+      setRules(prev => [rule, ...prev])
+      return rule
     },
     [],
   )
 
-  return { enabled, input, output, format, entries, setConfig }
+  // Merge a rule returned by a command into state, preserving the live activity
+  // log we already hold (the command's DTO carries the same entries, but the
+  // event stream is the authority on the log).
+  const mergeRule = useCallback((updated: WatchRuleDto) => {
+    setRules(prev =>
+      prev.map(r => (r.id === updated.id ? { ...updated, entries: r.entries } : r)),
+    )
+  }, [])
+
+  const updateRule = useCallback(
+    async (
+      id: string,
+      patch: { name?: string; input?: string; output?: string; format?: 'txt' | 'md' },
+    ) => {
+      const updated = await backend.updateWatchRule(id, patch)
+      mergeRule(updated)
+    },
+    [mergeRule],
+  )
+
+  const toggleRule = useCallback(
+    async (id: string, enabled: boolean) => {
+      const updated = await backend.setWatchRuleEnabled(id, enabled)
+      mergeRule(updated)
+    },
+    [mergeRule],
+  )
+
+  const deleteRule = useCallback(async (id: string) => {
+    await backend.deleteWatchRule(id)
+    setRules(prev => prev.filter(r => r.id !== id))
+  }, [])
+
+  return { rules, addRule, updateRule, toggleRule, deleteRule }
 }

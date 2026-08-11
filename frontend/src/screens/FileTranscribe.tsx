@@ -1,7 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Eye, FileAudio, FolderOpen, Plus, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  FileAudio,
+  Folder,
+  FolderOpen,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react'
 import * as backend from '../lib/backend'
-import type { FileJobDto, FileJobStatus, WatchEntryDto } from '../session/types'
+import type { FileJobStatus, WatchEntryStatus, WatchRuleDto } from '../session/types'
 import type { FileTranscription } from '../hooks/useFileTranscription'
 import type { FolderWatch } from '../hooks/useFolderWatch'
 import './FileTranscribe.css'
@@ -10,11 +23,13 @@ interface Props {
   onToast: (msg: string) => void
   files: FileTranscription
   watch: FolderWatch
-  /** True while live recording is active — blocks starting a batch (§8). */
+  /** True while live recording is active — blocks starting an adhoc batch. */
   recordingActive: boolean
 }
 
-const STATUS_LABEL: Record<FileJobStatus, string> = {
+type RowStatus = FileJobStatus | WatchEntryStatus
+
+const STATUS_LABEL: Record<RowStatus, string> = {
   queued: 'Queued',
   running: 'Transcribing…',
   done: 'Done',
@@ -22,19 +37,138 @@ const STATUS_LABEL: Record<FileJobStatus, string> = {
   cancelled: 'Cancelled',
 }
 
+/** How many nested files a rule shows before the "Show all" expander. */
+const RULE_FILE_CAP = 8
+
 function basename(path: string): string {
   const parts = path.split(/[\\/]/)
   return parts[parts.length - 1] || path
 }
 
 export default function FileTranscribe({ onToast, files, watch, recordingActive }: Props) {
-  const { jobs, active, startBatch, cancelJob, cancelBatch } = files
+  const { jobs, active, startBatch, cancelJob, cancelBatch, clear } = files
+  const { rules, addRule, updateRule, toggleRule, deleteRule } = watch
 
-  const [selected, setSelected] = useState<string[]>([])
+  // Which transient composer is open, if any.
+  const [composer, setComposer] = useState<null | 'adhoc' | 'rule'>(null)
+
+  const trayVisible = jobs.length > 0
+  const showEmpty = rules.length === 0 && !trayVisible && composer === null
+
+  async function beginAdhoc() {
+    try {
+      const picked = await backend.pickWavFiles()
+      if (picked.length === 0) return
+      setPickedFiles(picked)
+      setComposer('adhoc')
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  // Files staged for the adhoc composer, lifted here so beginAdhoc can seed them.
+  const [pickedFiles, setPickedFiles] = useState<string[]>([])
+
+  return (
+    <div className="files-screen">
+      <div className="files-scroll">
+        <header className="files-header">
+          <h1 className="files-title">Files</h1>
+          <div className="files-header-actions">
+            <button
+              className="files-btn"
+              onClick={() => setComposer(c => (c === 'rule' ? null : 'rule'))}
+            >
+              <Folder size={15} />
+              New watch rule
+            </button>
+            <button
+              className="files-btn files-btn--accent"
+              onClick={beginAdhoc}
+              disabled={recordingActive || active}
+              title={recordingActive ? 'Stop the live recording first' : undefined}
+            >
+              <FileAudio size={15} />
+              Transcribe files…
+            </button>
+          </div>
+        </header>
+
+        {recordingActive && (
+          <div className="files-note files-note--warn">
+            Stop the live recording before transcribing files. Watch rules keep running.
+          </div>
+        )}
+
+        {composer === 'rule' && (
+          <RuleComposer
+            onCancel={() => setComposer(null)}
+            onCreate={async (input, output, format) => {
+              await addRule(input, output, format)
+              setComposer(null)
+            }}
+            onToast={onToast}
+          />
+        )}
+
+        {composer === 'adhoc' && (
+          <AdhocComposer
+            initialFiles={pickedFiles}
+            disabled={recordingActive}
+            onCancel={() => setComposer(null)}
+            onStart={async (selected, outputDir, format) => {
+              await startBatch(selected, outputDir, format)
+              setComposer(null)
+            }}
+            onToast={onToast}
+          />
+        )}
+
+        {trayVisible && (
+          <AdhocTray jobs={jobs} active={active} onCancelJob={cancelJob} onCancelAll={cancelBatch} onClear={clear} onToast={onToast} />
+        )}
+
+        {rules.map(rule => (
+          <WatchRuleCard
+            key={rule.id}
+            rule={rule}
+            onToggle={toggleRule}
+            onRename={(name) => updateRule(rule.id, { name })}
+            onUpdateFolders={(patch) => updateRule(rule.id, patch)}
+            onDelete={() => deleteRule(rule.id)}
+            onToast={onToast}
+          />
+        ))}
+
+        {showEmpty && (
+          <FilesEmptyState
+            onTranscribe={beginAdhoc}
+            onNewRule={() => setComposer('rule')}
+            disabled={recordingActive}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── adhoc composer ──────────────────────────────────────────────────────────
+
+interface AdhocComposerProps {
+  initialFiles: string[]
+  disabled: boolean
+  onCancel: () => void
+  onStart: (files: string[], outputDir: string, format: 'txt' | 'md') => Promise<void>
+  onToast: (msg: string) => void
+}
+
+function AdhocComposer({ initialFiles, disabled, onCancel, onStart, onToast }: AdhocComposerProps) {
+  const [selected, setSelected] = useState<string[]>(initialFiles)
   const [outputDir, setOutputDir] = useState<string | null>(null)
   const [format, setFormat] = useState<'txt' | 'md'>('txt')
+  const [busy, setBusy] = useState(false)
 
-  async function handlePickFiles() {
+  async function addMore() {
     try {
       const picked = await backend.pickWavFiles()
       if (picked.length === 0) return
@@ -47,7 +181,7 @@ export default function FileTranscribe({ onToast, files, watch, recordingActive 
     }
   }
 
-  async function handlePickOutput() {
+  async function pickOutput() {
     try {
       const dir = await backend.pickOutputDir()
       if (dir) setOutputDir(dir)
@@ -56,159 +190,212 @@ export default function FileTranscribe({ onToast, files, watch, recordingActive 
     }
   }
 
-  function removeSelected(path: string) {
-    setSelected(prev => prev.filter(p => p !== path))
+  const canStart = selected.length > 0 && !!outputDir && !busy && !disabled
+
+  async function start() {
+    if (!canStart || !outputDir) return
+    setBusy(true)
+    try {
+      await onStart(selected, outputDir, format)
+    } catch (e) {
+      onToast(String(e))
+      setBusy(false)
+    }
   }
 
-  async function handleStart() {
-    if (!canStart || !outputDir) return
+  return (
+    <section className="files-composer">
+      <div className="files-composer-head">
+        <span className="files-composer-title">Transcribe files</span>
+        <button className="files-icon-btn" onClick={onCancel} title="Cancel" disabled={busy}>
+          <X size={15} />
+        </button>
+      </div>
+
+      {selected.length > 0 && (
+        <div className="files-staged">
+          {selected.map(path => (
+            <span key={path} className="files-chip-file" title={path}>
+              <FileAudio size={13} className="files-chip-file-icon" />
+              <span className="files-chip-file-name">{basename(path)}</span>
+              <button
+                className="files-chip-file-x"
+                onClick={() => setSelected(prev => prev.filter(p => p !== path))}
+                disabled={busy}
+                title="Remove"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+          <button className="files-add-more" onClick={addMore} disabled={busy}>
+            <Plus size={13} />
+            Add more
+          </button>
+        </div>
+      )}
+
+      <FolderPickRow
+        label="Output"
+        value={outputDir}
+        placeholder="Choose where transcripts are written"
+        onPick={pickOutput}
+        disabled={busy}
+      />
+
+      <div className="files-form-row">
+        <span className="files-form-label">Format</span>
+        <FormatToggle value={format} onChange={setFormat} disabled={busy} />
+        <div className="files-spacer" />
+        <button className="files-btn files-btn--accent" onClick={start} disabled={!canStart}>
+          {busy ? 'Starting…' : 'Start'}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+// ─── adhoc tray ────────────────────────────────────────────────────────────────
+
+interface AdhocTrayProps {
+  jobs: FileTranscription['jobs']
+  active: boolean
+  onCancelJob: (index: number) => void
+  onCancelAll: () => void
+  onClear: () => void
+  onToast: (msg: string) => void
+}
+
+function AdhocTray({ jobs, active, onCancelJob, onCancelAll, onClear, onToast }: AdhocTrayProps) {
+  return (
+    <section className="files-tray">
+      <div className="files-section-head">
+        <span className="files-section-title">Transcribing</span>
+        {active ? (
+          <button className="files-linkbtn files-linkbtn--danger" onClick={onCancelAll}>
+            Cancel all
+          </button>
+        ) : (
+          <button className="files-linkbtn" onClick={onClear}>
+            Clear
+          </button>
+        )}
+      </div>
+      <div className="files-list">
+        {jobs.map(job => (
+          <StatusRow
+            key={job.index}
+            name={job.name}
+            path={job.path}
+            status={job.status}
+            progress={job.progress}
+            output={job.output}
+            error={job.error}
+            onCancel={
+              job.status === 'queued' || job.status === 'running'
+                ? () => onCancelJob(job.index)
+                : undefined
+            }
+            onToast={onToast}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ─── rule composer (new rule) ──────────────────────────────────────────────────
+
+interface RuleComposerProps {
+  onCancel: () => void
+  onCreate: (input: string, output: string, format: 'txt' | 'md') => Promise<void>
+  onToast: (msg: string) => void
+}
+
+function RuleComposer({ onCancel, onCreate, onToast }: RuleComposerProps) {
+  const [input, setInput] = useState<string | null>(null)
+  const [output, setOutput] = useState<string | null>(null)
+  const [format, setFormat] = useState<'txt' | 'md'>('txt')
+  const [busy, setBusy] = useState(false)
+
+  async function pick(setter: (v: string) => void) {
     try {
-      await startBatch(selected, outputDir, format)
-      setSelected([])
+      const dir = await backend.pickFolder()
+      if (dir) setter(dir)
     } catch (e) {
       onToast(String(e))
     }
   }
 
-  const canStart =
-    selected.length > 0 && !!outputDir && !active && !recordingActive
+  const canCreate = !!input && !!output && !busy
+
+  async function create() {
+    if (!canCreate || !input || !output) return
+    setBusy(true)
+    try {
+      await onCreate(input, output, format)
+    } catch (e) {
+      onToast(String(e))
+      setBusy(false)
+    }
+  }
 
   return (
-    <div className="files-screen">
-      <div className="files-scroll">
-        {recordingActive && (
-          <div className="files-note files-note--warn">
-            Stop the live recording before transcribing files.
-          </div>
-        )}
-
-        {/* ─── new batch config ─────────────────────────────────────────── */}
-        <div className="files-config">
-          <div className="files-config-row">
-            <button className="files-btn" onClick={handlePickFiles} disabled={active}>
-              <FileAudio size={15} />
-              Add files…
-            </button>
-            <span className="files-config-hint">
-              {selected.length === 0
-                ? 'Select one or more audio files (.wav, .mp3, .m4a)'
-                : `${selected.length} file${selected.length === 1 ? '' : 's'} selected`}
-            </span>
-          </div>
-
-          {selected.length > 0 && (
-            <div className="files-staged">
-              {selected.map(path => (
-                <div key={path} className="files-staged-chip" title={path}>
-                  <FileAudio size={13} className="files-staged-icon" />
-                  <span className="files-staged-name">{basename(path)}</span>
-                  <button
-                    className="files-staged-remove"
-                    onClick={() => removeSelected(path)}
-                    disabled={active}
-                    title="Remove"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="files-config-row">
-            <button className="files-btn" onClick={handlePickOutput} disabled={active}>
-              <FolderOpen size={15} />
-              Output folder…
-            </button>
-            <span className="files-config-hint files-config-hint--path" title={outputDir ?? ''}>
-              {outputDir ?? 'No folder chosen'}
-            </span>
-          </div>
-
-          <div className="files-config-row">
-            <span className="files-config-label">Format</span>
-            <div className="files-format-toggle">
-              {(['txt', 'md'] as const).map(f => (
-                <button
-                  key={f}
-                  className={`files-format-btn${format === f ? ' files-format-btn--active' : ''}`}
-                  onClick={() => setFormat(f)}
-                  disabled={active}
-                >
-                  .{f}
-                </button>
-              ))}
-            </div>
-
-            <div className="files-config-spacer" />
-
-            <button className="files-btn files-btn--accent" onClick={handleStart} disabled={!canStart}>
-              <Plus size={15} />
-              Start
-            </button>
-          </div>
-        </div>
-
-        {/* ─── queue ────────────────────────────────────────────────────── */}
-        {jobs.length > 0 && (
-          <div className="files-queue">
-            <div className="files-queue-header">
-              <span className="files-queue-title">Queue</span>
-              {active && (
-                <button className="files-btn files-btn--danger files-btn--sm" onClick={cancelBatch}>
-                  Cancel all
-                </button>
-              )}
-            </div>
-            {jobs.map(job => (
-              <QueueRow key={job.index} job={job} onToast={onToast} onCancel={() => cancelJob(job.index)} />
-            ))}
-          </div>
-        )}
-
-        {jobs.length === 0 && selected.length === 0 && (
-          <div className="files-note">
-            Add audio files (.wav, .mp3, .m4a) and pick an output folder to transcribe them offline.
-          </div>
-        )}
-
-        {/* ─── watched folder ───────────────────────────────────────────────── */}
-        <WatchSection watch={watch} onToast={onToast} />
+    <section className="files-composer">
+      <div className="files-composer-head">
+        <span className="files-composer-title">New watch rule</span>
+        <button className="files-icon-btn" onClick={onCancel} title="Cancel" disabled={busy}>
+          <X size={15} />
+        </button>
       </div>
-    </div>
+
+      <p className="files-composer-hint">
+        New audio (.wav, .mp3, .m4a) dropped into the input folder — including its
+        subfolders — is transcribed automatically to the matching path in the
+        output folder. Originals are left untouched.
+      </p>
+
+      <FolderPickRow label="Watch" value={input} placeholder="Folder to watch for new audio" onPick={() => pick(setInput)} disabled={busy} />
+      <FolderPickRow label="Output" value={output} placeholder="Where transcripts are written" onPick={() => pick(setOutput)} disabled={busy} />
+
+      <div className="files-form-row">
+        <span className="files-form-label">Format</span>
+        <FormatToggle value={format} onChange={setFormat} disabled={busy} />
+        <div className="files-spacer" />
+        <button className="files-btn files-btn--accent" onClick={create} disabled={!canCreate}>
+          {busy ? 'Creating…' : 'Create rule'}
+        </button>
+      </div>
+    </section>
   )
 }
 
-interface WatchSectionProps {
-  watch: FolderWatch
+// ─── watch rule card ───────────────────────────────────────────────────────────
+
+interface WatchRuleCardProps {
+  rule: WatchRuleDto
+  onToggle: (id: string, enabled: boolean) => Promise<void>
+  onRename: (name: string) => Promise<void>
+  onUpdateFolders: (patch: { input?: string; output?: string; format?: 'txt' | 'md' }) => Promise<void>
+  onDelete: () => Promise<void>
   onToast: (msg: string) => void
 }
 
-function WatchSection({ watch, onToast }: WatchSectionProps) {
-  const [input, setInput] = useState<string | null>(watch.input)
-  const [output, setOutput] = useState<string | null>(watch.output)
-  const [format, setFormat] = useState<'txt' | 'md'>(watch.format)
+function WatchRuleCard({ rule, onToggle, onRename, onUpdateFolders, onDelete, onToast }: WatchRuleCardProps) {
+  const [collapsed, setCollapsed] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  // Re-sync from the hook after a successful save (it's the source of truth).
-  useEffect(() => {
-    setInput(watch.input)
-    setOutput(watch.output)
-    setFormat(watch.format)
-  }, [watch.input, watch.output, watch.format])
+  const doneCount = rule.entries.filter(e => e.status === 'done').length
+  const visible = showAll ? rule.entries : rule.entries.slice(0, RULE_FILE_CAP)
+  const hidden = rule.entries.length - visible.length
 
-  // Config is locked while the watcher is running — stop it to change folders.
-  const locked = watch.enabled
-
-  async function apply(
-    nextInput: string | null,
-    nextOutput: string | null,
-    nextFormat: 'txt' | 'md',
-    enabled: boolean,
-  ) {
+  async function guarded(fn: () => Promise<void>) {
     setBusy(true)
     try {
-      await watch.setConfig(nextInput ?? '', nextOutput ?? '', nextFormat, enabled)
+      await fn()
     } catch (e) {
       onToast(String(e))
     } finally {
@@ -216,190 +403,346 @@ function WatchSection({ watch, onToast }: WatchSectionProps) {
     }
   }
 
-  async function pickInput() {
-    const dir = await backend.pickFolder()
-    if (dir) setInput(dir)
-  }
-
-  async function pickOutput() {
-    const dir = await backend.pickFolder()
-    if (dir) setOutput(dir)
-  }
-
-  const canStart = !!input && !!output && !busy
-
   return (
-    <div className="files-queue">
-      <div className="files-queue-header">
-        <span className="files-queue-title">Watch folder</span>
-        {watch.enabled && <span className="files-watch-live">Watching</span>}
-      </div>
+    <section className={`files-rule${rule.enabled ? ' files-rule--live' : ''}`}>
+      <div className="files-rule-head">
+        <button
+          className="files-disclosure"
+          onClick={() => setCollapsed(c => !c)}
+          title={collapsed ? 'Expand' : 'Collapse'}
+          aria-expanded={!collapsed}
+        >
+          <ChevronRight size={15} className={collapsed ? '' : 'files-disclosure--open'} />
+        </button>
 
-      <div className="files-config">
-        <div className="files-config-row">
-          <button className="files-btn" onClick={pickInput} disabled={locked || busy}>
-            <FolderOpen size={15} />
-            Input folder…
-          </button>
-          <span className="files-config-hint files-config-hint--path" title={input ?? ''}>
-            {input ?? 'No folder chosen'}
-          </span>
-        </div>
+        <Folder size={16} className="files-rule-glyph" />
 
-        <div className="files-config-row">
-          <button className="files-btn" onClick={pickOutput} disabled={locked || busy}>
-            <FolderOpen size={15} />
-            Output folder…
-          </button>
-          <span className="files-config-hint files-config-hint--path" title={output ?? ''}>
-            {output ?? 'No folder chosen'}
-          </span>
-        </div>
-
-        <div className="files-config-row">
-          <span className="files-config-label">Format</span>
-          <div className="files-format-toggle">
-            {(['txt', 'md'] as const).map(f => (
-              <button
-                key={f}
-                className={`files-format-btn${format === f ? ' files-format-btn--active' : ''}`}
-                onClick={() => setFormat(f)}
-                disabled={locked || busy}
-              >
-                .{f}
-              </button>
-            ))}
-          </div>
-
-          <div className="files-config-spacer" />
-
-          {watch.enabled ? (
-            <button
-              className="files-btn files-btn--danger"
-              onClick={() => apply(input, output, format, false)}
-              disabled={busy}
-            >
-              Stop watching
-            </button>
+        <div className="files-rule-id">
+          {renaming ? (
+            <RenameField
+              initial={rule.name}
+              onCommit={async (name) => {
+                setRenaming(false)
+                if (name !== rule.name) await guarded(() => onRename(name))
+              }}
+              onCancel={() => setRenaming(false)}
+            />
           ) : (
             <button
-              className="files-btn files-btn--accent"
-              onClick={() => apply(input, output, format, true)}
-              disabled={!canStart}
+              className="files-rule-name"
+              onClick={() => setRenaming(true)}
+              title="Rename"
             >
-              <Eye size={15} />
-              Start watching
+              {rule.name}
+              <Pencil size={12} className="files-rule-name-pencil" />
             </button>
           )}
+          <div className="files-rule-path">
+            <span className="files-path-seg" title={rule.input}>{rule.input}</span>
+            <ArrowRight size={12} className="files-path-arrow" />
+            <span className="files-path-seg" title={rule.output}>{rule.output}</span>
+          </div>
         </div>
 
-        <span className="files-config-hint">
-          New audio (.wav, .mp3, .m4a) added to the input folder — including its
-          subfolders — is transcribed automatically to the matching path in the
-          output folder. Originals are left untouched.
+        <span className="files-format-badge">.{rule.format}</span>
+
+        <span className={`files-pill ${rule.enabled ? 'files-pill--live' : 'files-pill--paused'}`}>
+          {rule.enabled ? 'Watching' : 'Paused'}
         </span>
+
+        <div className="files-rule-actions">
+          <button
+            className="files-icon-btn"
+            onClick={() => guarded(() => onToggle(rule.id, !rule.enabled))}
+            disabled={busy}
+            title={rule.enabled ? 'Pause' : 'Resume'}
+          >
+            {rule.enabled ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+          <button
+            className="files-icon-btn"
+            onClick={() => setEditing(e => !e)}
+            disabled={busy || rule.enabled}
+            title={rule.enabled ? 'Stop the rule to change its folders' : 'Edit folders'}
+          >
+            <Pencil size={15} />
+          </button>
+          <button
+            className="files-icon-btn files-icon-btn--danger"
+            onClick={async () => {
+              const ok = await backend.confirmDestructive(
+                `Delete the watch rule “${rule.name}”? Transcripts already written are kept.`,
+                'Delete',
+              )
+              if (ok) guarded(onDelete)
+            }}
+            disabled={busy}
+            title="Delete rule"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </div>
 
-      {watch.entries.length > 0 && (
-        <div className="files-queue" style={{ marginTop: 4 }}>
-          {watch.entries.map(entry => (
-            <WatchRow key={entry.path} entry={entry} onToast={onToast} />
-          ))}
+      {editing && !rule.enabled && (
+        <RuleEditor
+          rule={rule}
+          onCancel={() => setEditing(false)}
+          onSave={async (patch) => {
+            await guarded(() => onUpdateFolders(patch))
+            setEditing(false)
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {!collapsed && (
+        <div className="files-rule-body">
+          {rule.entries.length === 0 ? (
+            <p className="files-rule-idle">
+              {rule.enabled ? 'Waiting for new audio…' : 'Paused — no new files will be picked up.'}
+            </p>
+          ) : (
+            <>
+              <div className="files-list files-list--nested">
+                {visible.map(entry => (
+                  <StatusRow
+                    key={entry.path}
+                    name={entry.name}
+                    path={entry.path}
+                    status={entry.status}
+                    progress={entry.progress}
+                    output={entry.output}
+                    error={entry.error}
+                    onToast={onToast}
+                  />
+                ))}
+              </div>
+              {hidden > 0 && (
+                <button className="files-linkbtn files-showall" onClick={() => setShowAll(true)}>
+                  Show all {rule.entries.length}
+                </button>
+              )}
+              {showAll && rule.entries.length > RULE_FILE_CAP && (
+                <button className="files-linkbtn files-showall" onClick={() => setShowAll(false)}>
+                  Show less
+                </button>
+              )}
+            </>
+          )}
+          {doneCount > 0 && (
+            <span className="files-rule-count">{doneCount} transcribed</span>
+          )}
         </div>
+      )}
+    </section>
+  )
+}
+
+// ─── rule editor (edit folders on a paused rule) ───────────────────────────────
+
+interface RuleEditorProps {
+  rule: WatchRuleDto
+  onCancel: () => void
+  onSave: (patch: { input?: string; output?: string; format?: 'txt' | 'md' }) => Promise<void>
+  onToast: (msg: string) => void
+}
+
+function RuleEditor({ rule, onCancel, onSave, onToast }: RuleEditorProps) {
+  const [input, setInput] = useState(rule.input)
+  const [output, setOutput] = useState(rule.output)
+  const [format, setFormat] = useState<'txt' | 'md'>(rule.format)
+  const [busy, setBusy] = useState(false)
+
+  async function pick(setter: (v: string) => void) {
+    try {
+      const dir = await backend.pickFolder()
+      if (dir) setter(dir)
+    } catch (e) {
+      onToast(String(e))
+    }
+  }
+
+  const changed = input !== rule.input || output !== rule.output || format !== rule.format
+
+  return (
+    <div className="files-editor">
+      <FolderPickRow label="Watch" value={input} placeholder="Folder to watch" onPick={() => pick(setInput)} disabled={busy} />
+      <FolderPickRow label="Output" value={output} placeholder="Where transcripts are written" onPick={() => pick(setOutput)} disabled={busy} />
+      <div className="files-form-row">
+        <span className="files-form-label">Format</span>
+        <FormatToggle value={format} onChange={setFormat} disabled={busy} />
+        <div className="files-spacer" />
+        <button className="files-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button
+          className="files-btn files-btn--accent"
+          disabled={!changed || busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await onSave({
+                input: input !== rule.input ? input : undefined,
+                output: output !== rule.output ? output : undefined,
+                format: format !== rule.format ? format : undefined,
+              })
+            } catch (e) {
+              onToast(String(e))
+              setBusy(false)
+            }
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ─── empty state ────────────────────────────────────────────────────────────────
+
+function FilesEmptyState({ onTranscribe, onNewRule, disabled }: {
+  onTranscribe: () => void
+  onNewRule: () => void
+  disabled: boolean
+}) {
+  return (
+    <div className="files-empty">
+      <div className="files-empty-glyph">
+        <FileAudio size={26} />
+      </div>
+      <h2 className="files-empty-title">Transcribe audio files</h2>
+      <p className="files-empty-body">
+        Hand-pick files to transcribe now, or set up a watch rule that transcribes
+        anything dropped into a folder — all on-device.
+      </p>
+      <div className="files-empty-actions">
+        <button className="files-btn files-btn--accent" onClick={onTranscribe} disabled={disabled}>
+          <FileAudio size={15} />
+          Transcribe files…
+        </button>
+        <button className="files-btn" onClick={onNewRule}>
+          <Folder size={15} />
+          New watch rule
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ─── shared building blocks ──────────────────────────────────────────────────────
+
+interface StatusRowProps {
+  name: string
+  path: string
+  status: RowStatus
+  progress?: number
+  output?: string
+  error?: string
+  onCancel?: () => void
+  onToast: (msg: string) => void
+}
+
+function StatusRow({ name, path, status, progress, output, error, onCancel, onToast }: StatusRowProps) {
+  return (
+    <div className="files-row">
+      <div className="files-row-top">
+        <span className="files-row-name" title={path}>{name}</span>
+        <span className={`files-chip files-chip--${status}`}>{STATUS_LABEL[status]}</span>
+        {onCancel && (
+          <button className="files-icon-btn files-icon-btn--sm" onClick={onCancel} title="Cancel">
+            <X size={13} />
+          </button>
+        )}
+      </div>
+
+      {status === 'running' && (
+        <div className="files-progress">
+          <div className="files-progress-fill" style={{ transform: `scaleX(${progress ?? 0})` }} />
+        </div>
+      )}
+
+      {status === 'done' && output && (
+        <button
+          className="files-row-sub files-row-sub--link"
+          title={`${output} — click to copy`}
+          onClick={() => navigator.clipboard.writeText(output).then(() => onToast('Output path copied.'))}
+        >
+          <Check size={12} className="files-row-check" />
+          {output}
+        </button>
+      )}
+
+      {status === 'failed' && error && (
+        <span className="files-row-sub files-row-sub--error">{error}</span>
       )}
     </div>
   )
 }
 
-interface WatchRowProps {
-  entry: WatchEntryDto
-  onToast: (msg: string) => void
-}
-
-function WatchRow({ entry, onToast }: WatchRowProps) {
-  const pct = Math.round((entry.progress ?? 0) * 100)
-
+function FolderPickRow({ label, value, placeholder, onPick, disabled }: {
+  label: string
+  value: string | null
+  placeholder: string
+  onPick: () => void
+  disabled?: boolean
+}) {
   return (
-    <div className="files-row">
-      <div className="files-row-main">
-        <div className="files-row-top">
-          <span className="files-row-name" title={entry.path}>{entry.name}</span>
-          <span className={`files-chip files-chip--${entry.status}`}>
-            {STATUS_LABEL[entry.status]}
-          </span>
-        </div>
-
-        {entry.status === 'running' && (
-          <div className="files-progress">
-            <div className="files-progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-
-        {entry.status === 'done' && entry.output && (
-          <button
-            className="files-row-sub files-row-sub--link"
-            title={entry.output}
-            onClick={() => {
-              navigator.clipboard.writeText(entry.output!).then(() => onToast('Output path copied.'))
-            }}
-          >
-            {entry.output}
-          </button>
-        )}
-
-        {entry.status === 'failed' && entry.error && (
-          <span className="files-row-sub files-row-sub--error">{entry.error}</span>
-        )}
-      </div>
+    <div className="files-form-row">
+      <span className="files-form-label">{label}</span>
+      <button className="files-btn files-btn--folder" onClick={onPick} disabled={disabled}>
+        <FolderOpen size={15} />
+        {value ? basename(value) : 'Choose…'}
+      </button>
+      <span className="files-path-hint" title={value ?? ''}>
+        {value ?? placeholder}
+      </span>
     </div>
   )
 }
 
-interface QueueRowProps {
-  job: FileJobDto
-  onToast: (msg: string) => void
-  onCancel: () => void
+function FormatToggle({ value, onChange, disabled }: {
+  value: 'txt' | 'md'
+  onChange: (v: 'txt' | 'md') => void
+  disabled?: boolean
+}) {
+  return (
+    <div className="files-segment">
+      {(['txt', 'md'] as const).map(f => (
+        <button
+          key={f}
+          className={`files-segment-btn${value === f ? ' files-segment-btn--active' : ''}`}
+          onClick={() => onChange(f)}
+          disabled={disabled}
+        >
+          .{f}
+        </button>
+      ))}
+    </div>
+  )
 }
 
-function QueueRow({ job, onToast, onCancel }: QueueRowProps) {
-  const cancellable = job.status === 'queued' || job.status === 'running'
-  const pct = Math.round((job.progress ?? 0) * 100)
-
+function RenameField({ initial, onCommit, onCancel }: {
+  initial: string
+  onCommit: (name: string) => void
+  onCancel: () => void
+}) {
+  const [val, setVal] = useState(initial)
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+    ref.current?.select()
+  }, [])
   return (
-    <div className="files-row">
-      <div className="files-row-main">
-        <div className="files-row-top">
-          <span className="files-row-name" title={job.path}>{job.name}</span>
-          <span className={`files-chip files-chip--${job.status}`}>{STATUS_LABEL[job.status]}</span>
-          {cancellable && (
-            <button className="files-row-cancel" onClick={onCancel} title="Cancel">
-              <X size={14} />
-            </button>
-          )}
-        </div>
-
-        {job.status === 'running' && (
-          <div className="files-progress">
-            <div className="files-progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-
-        {job.status === 'done' && job.output && (
-          <button
-            className="files-row-sub files-row-sub--link"
-            title={job.output}
-            onClick={() => {
-              navigator.clipboard.writeText(job.output!).then(() => onToast('Output path copied.'))
-            }}
-          >
-            {job.output}
-          </button>
-        )}
-
-        {job.status === 'failed' && job.error && (
-          <span className="files-row-sub files-row-sub--error">{job.error}</span>
-        )}
-      </div>
-    </div>
+    <input
+      ref={ref}
+      className="files-rename"
+      value={val}
+      onChange={e => setVal(e.target.value)}
+      onBlur={() => onCommit(val.trim() || initial)}
+      onKeyDown={e => {
+        if (e.key === 'Enter') onCommit(val.trim() || initial)
+        else if (e.key === 'Escape') onCancel()
+      }}
+    />
   )
 }

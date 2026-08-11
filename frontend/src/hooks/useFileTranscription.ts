@@ -12,6 +12,9 @@ export interface FileTranscription {
   startBatch: (files: string[], outputDir: string, format: 'txt' | 'md') => Promise<void>
   cancelJob: (index: number) => void
   cancelBatch: () => void
+  /** Dismiss the (terminal) queue from the UI. Adhoc runs don't persist — the
+   * real output lives in the chosen folder — so this is a local reset only. */
+  clear: () => void
 }
 
 /**
@@ -71,7 +74,9 @@ export function useFileTranscription(): FileTranscription {
     backend.cancelFileBatch().catch(e => console.error('cancel_file_batch failed:', e))
   }, [])
 
+  const clear = useCallback(() => setJobs([]), [])
+
   const active = jobs.some(j => j.status === 'queued' || j.status === 'running')
 
-  return { jobs, active, startBatch, cancelJob, cancelBatch }
+  return { jobs, active, startBatch, cancelJob, cancelBatch, clear }
 }

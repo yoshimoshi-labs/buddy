@@ -62,9 +62,11 @@ export interface FileJobDto {
 export type WatchEntryStatus = 'queued' | 'running' | 'done' | 'failed'
 
 /** One watched-folder activity-log entry (mirror of the backend
- * `WatchEntryDto`). Keyed by source `path`; optional fields carry the payload
- * for the active status (`progress` running, `output` done, `error` failed). */
+ * `WatchEntryDto`). Tagged with `rule_id` (the owning rule) and keyed by source
+ * `path`; optional fields carry the payload for the active status (`progress`
+ * running, `output` done, `error` failed). */
 export interface WatchEntryDto {
+  rule_id: string
   path: string
   name: string
   status: WatchEntryStatus
@@ -73,13 +75,20 @@ export interface WatchEntryDto {
   error?: string
 }
 
+/** One watch rule and its activity log (mirror of the backend `WatchRuleDto`). */
+export interface WatchRuleDto {
+  id: string
+  name: string
+  input: string
+  output: string
+  format: 'txt' | 'md'
+  enabled: boolean
+  entries: WatchEntryDto[]
+}
+
 /** The watched-folder state (mirror of the backend `FolderWatchDto`). */
 export interface FolderWatchDto {
-  enabled: boolean
-  input?: string
-  output?: string
-  format: 'txt' | 'md'
-  entries: WatchEntryDto[]
+  rules: WatchRuleDto[]
 }
 
 export type SessionEvent =

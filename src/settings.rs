@@ -14,13 +14,23 @@ pub struct CustomWhisperConfig {
     pub size_hint: Option<String>,
 }
 
-/// Persisted configuration for the watched-folder transcription feature. When
-/// `enabled` and both directories are set, the `FolderWatchService` recursively
+/// Persisted configuration for one watched-folder rule. Each rule recursively
 /// scans `input`, transcribes new/stable media files, and writes each transcript
-/// to the mirrored path under `output`. `format` is the export format string
-/// (`"txt"` / `"md"`), matching the file-batch command's wire format.
+/// to the mirrored path under `output`; `format` is the export format string
+/// (`"txt"` / `"md"`), matching the file-batch command's wire format. Users may
+/// configure any number of rules (`Settings::folder_watch_rules`).
+///
+/// `id` is stable for a rule's lifetime (routes activity-log entries and the
+/// per-rule processed set); `name` is a human label, auto-derived from the input
+/// folder's basename at creation and freely renamable. Both carry `#[serde(default)]`
+/// so a legacy single-watcher config (which had neither) migrates cleanly — see
+/// [`Settings::normalize`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FolderWatchConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
     pub input: String,
     pub output: String,
     #[serde(default = "default_watch_format")]
@@ -31,6 +41,23 @@ pub struct FolderWatchConfig {
 
 fn default_watch_format() -> String {
     "txt".to_string()
+}
+
+/// A fresh, stable rule id. Uses a v4 uuid so two rules watching the same folder
+/// never collide.
+pub fn new_watch_rule_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Human label for a watch rule, derived from its input folder's basename
+/// (e.g. `/Users/me/Recordings` → `Recordings`). Falls back to the raw path when
+/// there's no final component.
+pub fn derive_watch_rule_name(input: &str) -> String {
+    std::path::Path::new(input)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| input.to_string())
 }
 
 /// Legacy marker: pre-registry settings stored `confirmed_engine = "CustomWhisper"`.
@@ -151,8 +178,12 @@ pub struct Settings {
     /// Ignored by Whisper.
     #[serde(default)]
     pub transcription_glossary: Vec<String>,
-    /// Watched-folder transcription config. `None` until the user configures it.
+    /// Watched-folder transcription rules. Empty until the user creates one.
     #[serde(default)]
+    pub folder_watch_rules: Vec<FolderWatchConfig>,
+    /// Legacy single-watcher field; folded into `folder_watch_rules` by
+    /// `normalize()` and never written back.
+    #[serde(default, skip_serializing)]
     pub folder_watch: Option<FolderWatchConfig>,
 }
 
@@ -215,6 +246,7 @@ impl Default for Settings {
             fast_results: false,
             apple_min_confidence: 0.0,
             transcription_glossary: Vec::new(),
+            folder_watch_rules: Vec::new(),
             folder_watch: None,
         }
     }
@@ -241,6 +273,27 @@ impl Settings {
                 .first()
                 .map(crate::models::custom_model_id)
                 .unwrap_or_else(default_model_id);
+        }
+
+        // Lift a legacy single `folder_watch` object into the rules list, and
+        // backfill id/name on any rule that predates those fields so every rule
+        // is addressable. Existing watchers must survive the upgrade.
+        if let Some(cfg) = self.folder_watch.take() {
+            let already = self
+                .folder_watch_rules
+                .iter()
+                .any(|r| r.input == cfg.input && r.output == cfg.output);
+            if !already {
+                self.folder_watch_rules.push(cfg);
+            }
+        }
+        for rule in &mut self.folder_watch_rules {
+            if rule.id.is_empty() {
+                rule.id = new_watch_rule_id();
+            }
+            if rule.name.is_empty() {
+                rule.name = derive_watch_rule_name(&rule.input);
+            }
         }
     }
 }
@@ -471,6 +524,42 @@ mod tests {
         let json = r#"{"selected_apps":[],"confirmed_engine":"WhisperTiny","onboarding_complete":false}"#;
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.plugin_render, "inline");
+    }
+
+    #[test]
+    fn legacy_single_folder_watch_migrates_to_one_rule() {
+        // A settings.toml from the single-watcher era: one `[folder_watch]` table,
+        // no id/name.
+        let old = r#"
+            selected_apps = []
+            confirmed_engine = "WhisperTiny"
+
+            [folder_watch]
+            input = "/Users/me/Recordings"
+            output = "/Users/me/Transcripts"
+            format = "md"
+            enabled = true
+        "#;
+        let mut s: Settings = toml::from_str(old).unwrap();
+        s.normalize();
+
+        assert_eq!(s.folder_watch_rules.len(), 1);
+        let rule = &s.folder_watch_rules[0];
+        assert_eq!(rule.input, "/Users/me/Recordings");
+        assert_eq!(rule.output, "/Users/me/Transcripts");
+        assert_eq!(rule.format, "md");
+        assert!(rule.enabled);
+        assert_eq!(rule.name, "Recordings", "name derives from input basename");
+        assert!(!rule.id.is_empty(), "a stable id is assigned");
+        assert!(s.folder_watch.is_none(), "legacy field must be drained");
+
+        // Re-serializing drops the legacy field and keeps the new list.
+        let new_toml = toml::to_string(&s).unwrap();
+        assert!(new_toml.contains("folder_watch_rules"));
+        let mut restored: Settings = toml::from_str(&new_toml).unwrap();
+        restored.normalize();
+        assert_eq!(restored.folder_watch_rules.len(), 1);
+        assert_eq!(restored.folder_watch_rules[0].id, rule.id);
     }
 
     #[test]

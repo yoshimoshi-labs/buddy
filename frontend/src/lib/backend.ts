@@ -14,6 +14,7 @@ import type {
   SessionMeta,
   FileJobDto,
   FolderWatchDto,
+  WatchRuleDto,
 } from '../session/types'
 import type {
   SettingsData,
@@ -110,12 +111,16 @@ export const pickFolder = pickOutputDir
 // ── Folder watch ─────────────────────────────────────────────────────────────
 
 export const getFolderWatch = () => invoke<FolderWatchDto>('get_folder_watch')
-export const setFolderWatch = (
-  input: string,
-  output: string,
-  format: 'txt' | 'md',
-  enabled: boolean,
-) => invoke<void>('set_folder_watch', { input, output, format, enabled })
+export const addWatchRule = (input: string, output: string, format: 'txt' | 'md') =>
+  invoke<WatchRuleDto>('add_watch_rule', { input, output, format })
+export const updateWatchRule = (
+  id: string,
+  patch: { name?: string; input?: string; output?: string; format?: 'txt' | 'md' },
+) => invoke<WatchRuleDto>('update_watch_rule', { id, ...patch })
+export const setWatchRuleEnabled = (id: string, enabled: boolean) =>
+  invoke<WatchRuleDto>('set_watch_rule_enabled', { id, enabled })
+export const deleteWatchRule = (id: string) =>
+  invoke<void>('delete_watch_rule', { id })
 
 // ── Settings ───────────────────────────────────────────────────────────────
 

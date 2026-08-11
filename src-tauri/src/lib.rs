@@ -79,7 +79,10 @@ pub fn run() {
             cancel_file_batch,
             file_batch_status,
             get_folder_watch,
-            set_folder_watch,
+            add_watch_rule,
+            update_watch_rule,
+            set_watch_rule_enabled,
+            delete_watch_rule,
         ])
         // ggml-metal registers a C++ static destructor that asserts all Metal render
         // sets are empty on exit, but whisper.cpp doesn't drain them — causing a crash
