@@ -11,56 +11,147 @@
   padding: 0 26px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-/* ── Section chrome ─────────────────────────────────────────────── */
-
-.settings-section {
-  display: flex;
-  flex-direction: column;
-}
-
-.settings-section-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 4px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.settings-section-header:hover {
-  opacity: 0.7;
-}
-
-.settings-section-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--subtext);
-}
-
-.settings-section-summary {
-  font-size: 12px;
-  color: var(--subtext);
+  gap: 26px;
 }
 
 .settings-flex-gap {
   flex: 1;
 }
 
-.settings-chevron {
-  font-size: 9px;
+/* ── Group (primary index level) ────────────────────────────────── */
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-group-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0 -8px 2px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.13s ease;
+}
+
+.settings-group-header:hover {
+  background: var(--hover);
+}
+
+.settings-group-header:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.settings-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: var(--text);
+}
+
+.settings-group-summary {
+  min-width: 0;
+  font-size: 12px;
   color: var(--subtext);
-  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-group-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Stacked label + description inside a setting row. */
+.settings-row-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* ── Sub-section label (secondary level) ────────────────────────── */
+
+.settings-subhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 6px 4px;
+}
+
+.settings-group-body > .settings-subhead:first-child {
+  margin-top: 4px;
+}
+
+.settings-subhead-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--subtext);
+}
+
+.settings-subhead--button {
+  width: 100%;
+  margin-left: -4px;
+  margin-right: -4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.13s ease;
+}
+
+.settings-subhead--button:hover {
+  background: var(--hover);
+}
+
+.settings-subhead--button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* ── Disclosure chevron (authored SVG, sized per context) ───────── */
+
+.settings-chevron {
+  width: 7px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--subtext);
   transform: rotate(0deg);
   transition: transform 0.18s ease;
 }
 
+.settings-subhead .settings-chevron {
+  width: 6px;
+  height: 10px;
+}
+
 .settings-chevron.open {
   transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-chevron,
+  .settings-group-header,
+  .settings-subhead--button {
+    transition: none;
+  }
 }
 
 /* ── Card container ─────────────────────────────────────────────── */
