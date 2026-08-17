@@ -57,10 +57,14 @@ pub enum JobStatus {
     Cancelled,
 }
 
-/// One row of the batch queue. `cancel` is flipped to request that this file
-/// stop (between frames while running, or before it starts while queued).
+/// One row of the queue. Carries its own `output_dir`/`format` so files added in
+/// a later call can target a different destination than earlier ones. `cancel` is
+/// flipped to request that this file stop (between frames while running, or before
+/// it starts while queued).
 struct FileJob {
     path: PathBuf,
+    output_dir: PathBuf,
+    format: Format,
     status: JobStatus,
     cancel: CancelToken,
 }
@@ -403,188 +407,278 @@ pub fn make_file_transcriber(
 
 // ─── service ─────────────────────────────────────────────────────────────────
 
-pub struct FileTranscriptionService {
+/// Builds a fresh [`FileTranscriber`] (with its own owned engine) for one worker.
+/// Deferred rather than a ready value because each pool worker needs its *own*
+/// engine — sharing one behind a lock would serialise inference and defeat the
+/// point of raising the concurrency — and because building it (loading Whisper)
+/// is slow, so it runs on the worker thread, not the enqueueing command.
+pub type TranscriberFactory =
+    Arc<dyn Fn() -> Result<Arc<dyn FileTranscriber>, String> + Send + Sync>;
+
+/// Everything the worker pool touches, behind one `Arc` so every worker shares it.
+struct Inner {
     store: Arc<SessionStore>,
     sink: Arc<dyn EventSink>,
-    jobs: Arc<Mutex<Vec<FileJob>>>,
-    active: Arc<AtomicBool>,
+    state: Mutex<QueueState>,
+}
+
+/// The queue and the live-worker count under one lock, so claiming a job and a
+/// worker deciding to exit are atomic with respect to a concurrent enqueue —
+/// that ordering is what stops a just-added file from being orphaned by the last
+/// worker exiting, or `FileBatchDone` firing while work remains.
+struct QueueState {
+    /// Every file ever queued this session, terminal rows included, addressed by
+    /// vec index (that index is the `FileJobDto.index` the frontend keys on).
+    jobs: Vec<FileJob>,
+    /// Number of live worker threads. Only ever changed under this lock.
+    workers: usize,
+}
+
+impl Inner {
+    /// Update a job's status under the lock and emit the change on the event stream.
+    fn set_status(&self, index: usize, status: JobStatus) {
+        let dto = {
+            let mut st = self.state.lock().unwrap();
+            let Some(job) = st.jobs.get_mut(index) else { return };
+            job.status = status;
+            job.to_dto(index)
+        };
+        self.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
+    }
+}
+
+pub struct FileTranscriptionService {
+    inner: Arc<Inner>,
 }
 
 impl FileTranscriptionService {
     pub fn new(store: Arc<SessionStore>, sink: Arc<dyn EventSink>) -> Self {
         Self {
-            store,
-            sink,
-            jobs: Arc::new(Mutex::new(Vec::new())),
-            active: Arc::new(AtomicBool::new(false)),
+            inner: Arc::new(Inner {
+                store,
+                sink,
+                state: Mutex::new(QueueState { jobs: Vec::new(), workers: 0 }),
+            }),
         }
     }
 
-    /// Whether a batch is currently being processed. Used by the command layer to
-    /// enforce mutual exclusion with live recording (§8).
+    /// Whether any file is still queued or being transcribed. Used by the command
+    /// layer to enforce mutual exclusion with live recording (§8).
     pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::Relaxed)
+        let st = self.inner.state.lock().unwrap();
+        st.workers > 0
+            || st
+                .jobs
+                .iter()
+                .any(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running { .. }))
     }
 
     /// The current queue, for initial UI hydration. Live changes arrive as events.
     pub fn status(&self) -> Vec<FileJobDto> {
-        self.jobs
+        self.inner
+            .state
             .lock()
             .unwrap()
+            .jobs
             .iter()
             .enumerate()
             .map(|(i, j)| j.to_dto(i))
             .collect()
     }
 
-    /// Queue `files` and start processing them sequentially on a worker thread,
-    /// returning the seeded queue so the caller can hydrate the UI without a
-    /// second status pull. `transcriber` supplies the decode/transcribe
-    /// implementation (real Whisper in production, a mock in tests). Fails if a
-    /// batch is already running.
+    /// Append `files` to the rolling queue and make sure the worker pool is
+    /// running, returning the whole queue so the caller can hydrate the UI without
+    /// a second status pull. Files can be added at any time — including while a
+    /// batch is already in flight; they queue behind whatever is running.
+    ///
+    /// The pool runs up to `max_concurrent` files at once (clamped to ≥1); each
+    /// worker builds its own transcriber from `factory`. Every file carries its
+    /// own `output_dir`/`format`, so a later add can target a different folder.
     pub fn start_batch(
         &self,
         files: Vec<PathBuf>,
         output_dir: PathBuf,
         format: Format,
-        transcriber: Arc<dyn FileTranscriber>,
+        max_concurrent: usize,
+        factory: TranscriberFactory,
     ) -> Result<Vec<FileJobDto>, String> {
-        // Claim the active flag atomically so two concurrent starts can't race.
-        if self
-            .active
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err("A file transcription batch is already running".to_string());
+        let max_concurrent = max_concurrent.max(1);
+
+        // Append the new rows and reserve the workers we need — both under the one
+        // lock, so the reservation can't race a worker exiting (see `QueueState`).
+        let (dtos, to_spawn) = {
+            let mut st = self.inner.state.lock().unwrap();
+            for path in files {
+                st.jobs.push(FileJob {
+                    path,
+                    output_dir: output_dir.clone(),
+                    format,
+                    status: JobStatus::Queued,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                });
+            }
+            let pending = st
+                .jobs
+                .iter()
+                .filter(|j| matches!(j.status, JobStatus::Queued))
+                .count();
+            // Top the pool up to `max_concurrent`, but never spawn more workers
+            // than there are files left to do.
+            let to_spawn = max_concurrent.saturating_sub(st.workers).min(pending);
+            st.workers += to_spawn;
+            let dtos = st.jobs.iter().enumerate().map(|(i, j)| j.to_dto(i)).collect();
+            (dtos, to_spawn)
+        };
+
+        let mut spawned = 0;
+        for _ in 0..to_spawn {
+            let inner = Arc::clone(&self.inner);
+            let factory = Arc::clone(&factory);
+            match std::thread::Builder::new()
+                .name("file-transcription-worker".into())
+                .spawn(move || run_worker(inner, factory))
+            {
+                Ok(_) => spawned += 1,
+                Err(e) => {
+                    // Release the reservations we made but couldn't fill.
+                    self.inner.state.lock().unwrap().workers -= to_spawn - spawned;
+                    return Err(e.to_string());
+                }
+            }
         }
-
-        let jobs: Vec<FileJob> = files
-            .into_iter()
-            .map(|path| FileJob {
-                path,
-                status: JobStatus::Queued,
-                cancel: Arc::new(AtomicBool::new(false)),
-            })
-            .collect();
-        let dtos: Vec<FileJobDto> =
-            jobs.iter().enumerate().map(|(i, j)| j.to_dto(i)).collect();
-        *self.jobs.lock().unwrap() = jobs;
-
-        let store = Arc::clone(&self.store);
-        let sink = Arc::clone(&self.sink);
-        let shared = Arc::clone(&self.jobs);
-        let active = Arc::clone(&self.active);
-        std::thread::Builder::new()
-            .name("file-transcription-batch".into())
-            .spawn(move || {
-                process_batch(&store, &sink, &shared, output_dir, format, transcriber.as_ref());
-                active.store(false, Ordering::SeqCst);
-                sink.emit_session(&SessionEvent::FileBatchDone);
-            })
-            .map_err(|e| {
-                self.active.store(false, Ordering::SeqCst);
-                e.to_string()
-            })?;
         Ok(dtos)
+    }
+
+    /// Drop terminal rows from the queue once nothing is in flight, so the tray
+    /// starts fresh on the next add. A no-op while a batch is active (clearing
+    /// mid-run would renumber the indices live updates are keyed on).
+    pub fn clear(&self) {
+        let mut st = self.inner.state.lock().unwrap();
+        if st.workers == 0 {
+            st.jobs.clear();
+        }
     }
 
     /// Request cancellation of a single queued or running file. The worker marks
     /// it `Cancelled` once it observes the flag.
     pub fn cancel_file(&self, index: usize) {
-        if let Some(job) = self.jobs.lock().unwrap().get(index) {
+        if let Some(job) = self.inner.state.lock().unwrap().jobs.get(index) {
             job.cancel.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Request cancellation of the whole batch: the running file stops and every
-    /// remaining queued file drains to `Cancelled`.
+    /// Request cancellation of everything queued or running: each running file
+    /// stops and every remaining queued file drains to `Cancelled`.
     pub fn cancel_batch(&self) {
-        for job in self.jobs.lock().unwrap().iter() {
+        for job in self.inner.state.lock().unwrap().jobs.iter() {
             job.cancel.store(true, Ordering::Relaxed);
         }
     }
 }
 
-// ─── batch worker ────────────────────────────────────────────────────────────
+// ─── worker pool ─────────────────────────────────────────────────────────────
 
-/// Update a job's status under the lock and emit the change on the event stream.
-fn set_status(
-    sink: &Arc<dyn EventSink>,
-    shared: &Arc<Mutex<Vec<FileJob>>>,
-    index: usize,
-    status: JobStatus,
-) {
-    let dto = {
-        let mut jobs = shared.lock().unwrap();
-        let Some(job) = jobs.get_mut(index) else { return };
-        job.status = status;
-        job.to_dto(index)
-    };
-    sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
+/// What a worker got when it reached under the lock for its next unit of work.
+enum Claim {
+    /// A queued file, now marked `Running`; `dto` is the update to emit.
+    Job {
+        index: usize,
+        path: PathBuf,
+        output_dir: PathBuf,
+        format: Format,
+        cancel: CancelToken,
+        dto: FileJobDto,
+    },
+    /// A queued file already flagged for cancellation, now marked `Cancelled`.
+    Cancelled(FileJobDto),
+    /// No pending work; this worker is retiring. `last` is set for the final one.
+    Empty { last: bool },
 }
 
-/// Process every queued file in order. Each file is independent: a failure or
-/// cancellation on one never stops the rest.
-fn process_batch(
-    store: &Arc<SessionStore>,
-    sink: &Arc<dyn EventSink>,
-    shared: &Arc<Mutex<Vec<FileJob>>>,
-    output_dir: PathBuf,
-    format: Format,
-    transcriber: &dyn FileTranscriber,
-) {
-    let count = shared.lock().unwrap().len();
-    for index in 0..count {
-        let (path, cancel) = {
-            let jobs = shared.lock().unwrap();
-            (jobs[index].path.clone(), Arc::clone(&jobs[index].cancel))
+/// One pool worker: pull the next queued file and process it until the queue
+/// drains, then retire. Builds its own transcriber (engine) lazily on the first
+/// file and reuses it for the rest; dropping it on retirement frees the model.
+fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
+    let mut transcriber: Option<Arc<dyn FileTranscriber>> = None;
+    loop {
+        let claim = {
+            let mut st = inner.state.lock().unwrap();
+            match st.jobs.iter().position(|j| matches!(j.status, JobStatus::Queued)) {
+                Some(i) => {
+                    let job = &mut st.jobs[i];
+                    let cancel = Arc::clone(&job.cancel);
+                    if cancel.load(Ordering::Relaxed) {
+                        job.status = JobStatus::Cancelled;
+                        Claim::Cancelled(job.to_dto(i))
+                    } else {
+                        job.status = JobStatus::Running { progress: 0.0 };
+                        Claim::Job {
+                            index: i,
+                            path: job.path.clone(),
+                            output_dir: job.output_dir.clone(),
+                            format: job.format,
+                            cancel,
+                            dto: job.to_dto(i),
+                        }
+                    }
+                }
+                None => {
+                    st.workers -= 1;
+                    Claim::Empty { last: st.workers == 0 }
+                }
+            }
         };
 
-        // Cancelled while still queued: skip without doing any work.
-        if cancel.load(Ordering::Relaxed) {
-            set_status(sink, shared, index, JobStatus::Cancelled);
-            continue;
+        match claim {
+            Claim::Empty { last } => {
+                if last {
+                    inner.sink.emit_session(&SessionEvent::FileBatchDone);
+                }
+                return;
+            }
+            Claim::Cancelled(dto) => {
+                inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
+            }
+            Claim::Job { index, path, output_dir, format, cancel, dto } => {
+                inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
+
+                // Build this worker's engine on its first file; reuse it after.
+                if transcriber.is_none() {
+                    match (factory)() {
+                        Ok(t) => transcriber = Some(t),
+                        Err(e) => {
+                            inner.set_status(index, JobStatus::Failed { message: e });
+                            continue;
+                        }
+                    }
+                }
+                let transcriber = transcriber.as_ref().unwrap().as_ref();
+
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "transcript".to_string());
+                let output = output_dir.join(format!("{stem}.{}", format_ext(format)));
+
+                let mut on_progress =
+                    |p: f32| inner.set_status(index, JobStatus::Running { progress: p });
+                let status = match transcribe_to_file(
+                    &inner.store,
+                    transcriber,
+                    &path,
+                    &output,
+                    format,
+                    &cancel,
+                    &mut on_progress,
+                ) {
+                    TranscribeOutcome::Done(output) => JobStatus::Done { output },
+                    TranscribeOutcome::Cancelled => JobStatus::Cancelled,
+                    TranscribeOutcome::Failed(message) => JobStatus::Failed { message },
+                };
+                inner.set_status(index, status);
+            }
         }
-        set_status(sink, shared, index, JobStatus::Running { progress: 0.0 });
-
-        process_file(store, sink, shared, index, &path, &cancel, format, &output_dir, transcriber);
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn process_file(
-    store: &Arc<SessionStore>,
-    sink: &Arc<dyn EventSink>,
-    shared: &Arc<Mutex<Vec<FileJob>>>,
-    index: usize,
-    path: &Path,
-    cancel: &CancelToken,
-    format: Format,
-    output_dir: &Path,
-    transcriber: &dyn FileTranscriber,
-) {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "transcript".to_string());
-    let output = output_dir.join(format!("{stem}.{}", format_ext(format)));
-
-    let mut on_progress =
-        |p: f32| set_status(sink, shared, index, JobStatus::Running { progress: p });
-    let status = match transcribe_to_file(
-        store,
-        transcriber,
-        path,
-        &output,
-        format,
-        cancel,
-        &mut on_progress,
-    ) {
-        TranscribeOutcome::Done(output) => JobStatus::Done { output },
-        TranscribeOutcome::Cancelled => JobStatus::Cancelled,
-        TranscribeOutcome::Failed(message) => JobStatus::Failed { message },
-    };
-    set_status(sink, shared, index, status);
 }
 
 /// The file extension for an export [`Format`].
@@ -769,6 +863,12 @@ mod tests {
         (FileTranscriptionService::new(store, sink), rx)
     }
 
+    /// Wrap a mock transcriber in a factory that hands every worker the same
+    /// shared instance (fine for the single-worker default the tests use).
+    fn factory_of(mock: Arc<MockTranscriber>) -> TranscriberFactory {
+        Arc::new(move || Ok(Arc::clone(&mock) as Arc<dyn FileTranscriber>))
+    }
+
     /// Poll until the batch goes idle (or time out).
     fn wait_idle(svc: &FileTranscriptionService) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -794,7 +894,7 @@ mod tests {
             Outcome::Ok(vec!["hello".into()]),
             Outcome::Ok(vec!["world".into(), "again".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, mock).unwrap();
+        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
         wait_idle(&svc);
 
         assert_eq!(statuses(&svc), vec!["done", "done"]);
@@ -817,7 +917,7 @@ mod tests {
             Outcome::Fail("boom".into()),
             Outcome::Ok(vec!["ok three".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, mock).unwrap();
+        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
         wait_idle(&svc);
 
         assert_eq!(statuses(&svc), vec!["done", "failed", "done"]);
@@ -843,7 +943,7 @@ mod tests {
             Outcome::Ok(vec!["never".into()]),
             Outcome::Ok(vec!["never".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, mock).unwrap();
+        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
 
         // Wait until the first file is actually running before cancelling.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -874,7 +974,7 @@ mod tests {
         // Cancel the second file before starting; a blocking first file keeps the
         // batch alive long enough for the cancel to land while file 2 is queued.
         svc.cancel_file(999); // out of range is a no-op
-        svc.start_batch(files, out.clone(), Format::Txt, mock).unwrap();
+        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
         svc.cancel_file(1);
         wait_idle(&svc);
 
@@ -886,24 +986,40 @@ mod tests {
     }
 
     #[test]
-    fn second_start_while_active_is_rejected() {
+    fn adding_files_while_active_appends_to_the_queue() {
         let dir = TempDir::new().unwrap();
         let out = dir.path().join("out");
         std::fs::create_dir_all(&out).unwrap();
         let (svc, _rx) = service(&dir);
 
-        let mock = MockTranscriber::new(vec![Outcome::WaitForCancel]);
-        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, mock)
+        // File 0 blocks until cancelled, holding the single worker busy; the add
+        // of file 1 must succeed and queue behind it rather than being rejected.
+        let mock = MockTranscriber::new(vec![
+            Outcome::WaitForCancel,
+            Outcome::Ok(vec!["second".into()]),
+        ]);
+        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, 1, factory_of(Arc::clone(&mock)))
             .unwrap();
 
-        let mock2 = MockTranscriber::new(vec![Outcome::Ok(vec![])]);
-        let err = svc
-            .start_batch(vec![out.join("b.wav")], out.clone(), Format::Md, mock2)
-            .unwrap_err();
-        assert!(err.contains("already running"));
+        // Wait until the first file is actually running before adding the second.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while svc.status().first().map(|j| j.status.clone()) != Some("running".to_string()) {
+            assert!(Instant::now() < deadline, "first file never started");
+            std::thread::sleep(Duration::from_millis(2));
+        }
 
-        svc.cancel_batch();
+        let rows = svc
+            .start_batch(vec![out.join("b.wav")], out.clone(), Format::Md, 1, factory_of(mock))
+            .unwrap();
+        // The returned queue is the whole thing: the running file plus the new one.
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].status, "queued");
+
+        // Releasing the first file lets the appended one run to completion.
+        svc.cancel_file(0);
         wait_idle(&svc);
+        assert_eq!(statuses(&svc), vec!["cancelled", "done"]);
+        assert!(out.join("b.md").exists());
     }
 
     // ─── Apple transcriber (against a fake helper script) ────────────────────
@@ -1030,7 +1146,7 @@ sleep 30
         let (svc, rx) = service(&dir);
 
         let mock = MockTranscriber::new(vec![Outcome::Ok(vec!["a".into()])]);
-        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, mock)
+        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, 1, factory_of(mock))
             .unwrap();
         wait_idle(&svc);
 

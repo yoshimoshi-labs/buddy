@@ -12,8 +12,9 @@ export interface FileTranscription {
   startBatch: (files: string[], outputDir: string, format: 'txt' | 'md') => Promise<void>
   cancelJob: (index: number) => void
   cancelBatch: () => void
-  /** Dismiss the (terminal) queue from the UI. Adhoc runs don't persist — the
-   * real output lives in the chosen folder — so this is a local reset only. */
+  /** Dismiss the (terminal) queue. Adhoc runs don't persist — the real output
+   * lives in the chosen folder — so this drops the rows locally and in the
+   * backend queue (a no-op there while anything is still in flight). */
   clear: () => void
 }
 
@@ -57,9 +58,9 @@ export function useFileTranscription(): FileTranscription {
 
   const startBatch = useCallback(
     async (files: string[], outputDir: string, format: 'txt' | 'md') => {
-      // The service seeds the queue but doesn't emit per-row `queued` events, so
-      // hydrate from the rows the start command returns; live changes then arrive
-      // as events.
+      // Appends to the queue (behind anything already running) and returns the
+      // whole current queue — the service doesn't emit per-row `queued` events,
+      // so hydrate from those rows; live changes then arrive as events.
       const rows = await backend.startFileBatch(files, outputDir, format)
       setJobs(rows)
     },
@@ -74,7 +75,10 @@ export function useFileTranscription(): FileTranscription {
     backend.cancelFileBatch().catch(e => console.error('cancel_file_batch failed:', e))
   }, [])
 
-  const clear = useCallback(() => setJobs([]), [])
+  const clear = useCallback(() => {
+    setJobs([])
+    backend.clearFileJobs().catch(e => console.error('clear_file_jobs failed:', e))
+  }, [])
 
   const active = jobs.some(j => j.status === 'queued' || j.status === 'running')
 

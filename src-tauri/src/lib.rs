@@ -78,6 +78,7 @@ pub fn run() {
             cancel_file_job,
             cancel_file_batch,
             file_batch_status,
+            clear_file_jobs,
             get_folder_watch,
             add_watch_rule,
             update_watch_rule,

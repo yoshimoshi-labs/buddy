@@ -85,11 +85,11 @@ export default function FileTranscribe({ onToast, files, watch, recordingActive 
             <button
               className="files-btn files-btn--accent"
               onClick={beginAdhoc}
-              disabled={recordingActive || active}
+              disabled={recordingActive}
               title={recordingActive ? 'Stop the live recording first' : undefined}
             >
               <FileAudio size={15} />
-              Transcribe files…
+              {active ? 'Add files…' : 'Transcribe files…'}
             </button>
           </div>
         </header>

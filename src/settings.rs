@@ -178,6 +178,12 @@ pub struct Settings {
     /// Ignored by Whisper.
     #[serde(default)]
     pub transcription_glossary: Vec<String>,
+    /// How many queued files the offline (file-upload) transcriber processes at
+    /// once. Defaults to 1 (strictly sequential). Config-file-only for now; raise
+    /// it to run N files in parallel, at the cost of N resident engines. Clamped
+    /// to at least 1 when read.
+    #[serde(default = "default_max_concurrent_files")]
+    pub max_concurrent_files: usize,
     /// Watched-folder transcription rules. Empty until the user creates one.
     #[serde(default)]
     pub folder_watch_rules: Vec<FolderWatchConfig>,
@@ -210,6 +216,10 @@ fn default_transcript_variant() -> String {
 
 fn default_collapse_speaker_runs() -> bool {
     true
+}
+
+fn default_max_concurrent_files() -> usize {
+    1
 }
 
 impl Default for Settings {
@@ -246,6 +256,7 @@ impl Default for Settings {
             fast_results: false,
             apple_min_confidence: 0.0,
             transcription_glossary: Vec::new(),
+            max_concurrent_files: default_max_concurrent_files(),
             folder_watch_rules: Vec::new(),
             folder_watch: None,
         }

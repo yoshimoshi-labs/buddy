@@ -80,6 +80,7 @@ export const cancelFileJob = (index: number) =>
   invoke<void>('cancel_file_job', { index })
 export const cancelFileBatch = () => invoke<void>('cancel_file_batch')
 export const fileBatchStatus = () => invoke<FileJobDto[]>('file_batch_status')
+export const clearFileJobs = () => invoke<void>('clear_file_jobs')
 
 /** Native multi-select open dialog filtered to supported audio files. Returns
  * absolute paths (empty if the user cancelled). */

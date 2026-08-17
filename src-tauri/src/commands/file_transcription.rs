@@ -8,10 +8,11 @@
 //! pull command is [`file_batch_status`], for initial UI hydration.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use tauri::State;
 
-use buddy::services::{make_file_transcriber, App};
+use buddy::services::{make_file_transcriber, App, TranscriberFactory};
 use buddy::session::{FileJobDto, Format};
 
 /// Parse the frontend's export-format string into a [`Format`].
@@ -23,9 +24,11 @@ fn parse_format(format: &str) -> Result<Format, String> {
     }
 }
 
-/// Queue `files` and start transcribing them sequentially, writing each result
-/// to `output_dir/<stem>.<ext>`. Fails if live recording is active (§8 mutual
-/// exclusion) or a batch is already running.
+/// Append `files` to the transcription queue, writing each result to
+/// `output_dir/<stem>.<ext>`. Files can be added at any time — including while a
+/// batch is already running; they queue behind whatever is in flight and are
+/// processed `settings.max_concurrent_files` at a time (default 1). Fails only if
+/// live recording is active (§8 mutual exclusion).
 #[tauri::command]
 pub fn start_file_batch(
     state: State<'_, App>,
@@ -38,18 +41,27 @@ pub fn start_file_batch(
     }
     let format = parse_format(&format)?;
 
-    // One factory call is the only place a concrete engine is named. For Whisper
-    // it lazily loads the confirmed model (owned by the transcriber, freed when
-    // the batch worker drops it); for Apple it resolves the native helper. The
-    // Apple path never touches ModelService.
     let settings = state.settings.get();
-    let transcriber =
-        make_file_transcriber(settings.transcription_engine, &state.models, &settings)?;
+    let max_concurrent = settings.max_concurrent_files;
+    let engine_choice = settings.transcription_engine;
+
+    // Each pool worker builds its own transcriber from this factory. For Whisper
+    // that lazily loads the confirmed model (owned by the worker, freed when it
+    // retires); for Apple it resolves the native helper — which never touches
+    // ModelService. Cloning the `Arc<ModelService>` and owning `settings` keeps
+    // the closure `'static` so it can run on a worker thread.
+    let models = Arc::clone(&state.models);
+    let factory: TranscriberFactory =
+        Arc::new(move || make_file_transcriber(engine_choice, &models, &settings));
 
     let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
-    state
-        .file_transcription
-        .start_batch(files, PathBuf::from(output_dir), format, transcriber)
+    state.file_transcription.start_batch(
+        files,
+        PathBuf::from(output_dir),
+        format,
+        max_concurrent,
+        factory,
+    )
 }
 
 /// Request cancellation of a single queued or running file by queue index.
@@ -69,4 +81,11 @@ pub fn cancel_file_batch(state: State<'_, App>) {
 #[tauri::command]
 pub fn file_batch_status(state: State<'_, App>) -> Vec<FileJobDto> {
     state.file_transcription.status()
+}
+
+/// Drop terminal rows from the queue so the tray starts fresh. A no-op while a
+/// batch is still running.
+#[tauri::command]
+pub fn clear_file_jobs(state: State<'_, App>) {
+    state.file_transcription.clear();
 }

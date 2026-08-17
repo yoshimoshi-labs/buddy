@@ -24,7 +24,8 @@ use crate::session::SessionEvent;
 use crate::store::SessionStore;
 
 pub use file_transcription::{
-    make_file_transcriber, AppleFileTranscriber, FileTranscriptionService, WhisperFileTranscriber,
+    make_file_transcriber, AppleFileTranscriber, FileTranscriptionService, TranscriberFactory,
+    WhisperFileTranscriber,
 };
 pub use folder_watch::FolderWatchService;
 pub use live_transcription::{
