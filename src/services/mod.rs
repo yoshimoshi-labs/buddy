@@ -25,7 +25,8 @@ use crate::store::SessionStore;
 
 pub use file_transcription::{
     collect_media, format_ext, make_file_transcriber, mirrored_output, AppleFileTranscriber,
-    BatchItem, FileTranscriptionService, TranscriberFactory, WhisperFileTranscriber, MEDIA_EXTS,
+    BatchItem, FileStage, FileTranscriptionService, TranscriberFactory, WhisperFileTranscriber,
+    MEDIA_EXTS,
 };
 pub use folder_watch::FolderWatchService;
 pub use live_transcription::{

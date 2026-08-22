@@ -564,14 +564,17 @@ impl From<&LLMThread> for ThreadDto {
 
 /// One file-transcription queue row, projected for the frontend. Mirrors the
 /// service's internal `FileJob`; `status` is the discriminant and the optional
-/// fields carry the payload for whichever status is active (`progress` for
-/// `running`, `output` for `done`, `error` for `failed`).
+/// fields carry the payload for whichever status is active (`stage`/`progress`
+/// for `running`, `output` for `done`, `error` for `failed`). `stage` labels
+/// which pass a running file is in (`loading` | `segmenting` | `transcribing`).
 #[derive(Debug, Clone, Serialize)]
 pub struct FileJobDto {
     pub index: usize,
     pub path: String,
     pub name: String,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]

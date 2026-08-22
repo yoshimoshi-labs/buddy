@@ -46,14 +46,19 @@ export interface SessionSnapshot {
 
 export type FileJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
+/** Which pass a running file is in — `loading` the engine, `segmenting` (VAD),
+ * or `transcribing`. Lets the UI label progress instead of a bare "running". */
+export type FileStage = 'loading' | 'segmenting' | 'transcribing'
+
 /** One file-transcription queue row (mirror of the backend `FileJobDto`). The
- * optional fields carry the payload for whichever status is active: `progress`
- * (0–1) while running, `output` path when done, `error` message when failed. */
+ * optional fields carry the payload for whichever status is active: `stage` +
+ * `progress` (0–1) while running, `output` path when done, `error` when failed. */
 export interface FileJobDto {
   index: number
   path: string
   name: string
   status: FileJobStatus
+  stage?: FileStage
   progress?: number
   output?: string
   error?: string

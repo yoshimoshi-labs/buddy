@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import * as backend from '../lib/backend'
-import type { FileJobStatus, WatchEntryStatus, WatchRuleDto } from '../session/types'
+import type { FileJobStatus, FileStage, WatchEntryStatus, WatchRuleDto } from '../session/types'
 import type { FileTranscription } from '../hooks/useFileTranscription'
 import type { FolderWatch } from '../hooks/useFolderWatch'
 import './FileTranscribe.css'
@@ -34,6 +34,14 @@ const STATUS_LABEL: Record<RowStatus, string> = {
   done: 'Done',
   failed: 'Failed',
   cancelled: 'Cancelled',
+}
+
+/** Per-stage chip text for a running file, so the row says what's actually
+ * happening (the model load and VAD pass are slow and used to look frozen). */
+const STAGE_LABEL: Record<FileStage, string> = {
+  loading: 'Loading model…',
+  segmenting: 'Segmenting…',
+  transcribing: 'Transcribing…',
 }
 
 /** How many nested files a rule shows before the "Show all" expander. */
@@ -427,6 +435,7 @@ function AdhocTray({ jobs, active, onCancelJob, onCancelAll, onClear, onToast }:
             name={job.name}
             path={job.path}
             status={job.status}
+            stage={job.stage}
             progress={job.progress}
             output={job.output}
             error={job.error}
@@ -774,6 +783,7 @@ interface StatusRowProps {
   name: string
   path: string
   status: RowStatus
+  stage?: FileStage
   progress?: number
   output?: string
   error?: string
@@ -781,12 +791,15 @@ interface StatusRowProps {
   onToast: (msg: string) => void
 }
 
-function StatusRow({ name, path, status, progress, output, error, onCancel, onToast }: StatusRowProps) {
+function StatusRow({ name, path, status, stage, progress, output, error, onCancel, onToast }: StatusRowProps) {
+  // While running, prefer the stage-specific label ("Loading model…",
+  // "Segmenting…", "Transcribing…") so a slow file shows what it's doing.
+  const label = status === 'running' && stage ? STAGE_LABEL[stage] : STATUS_LABEL[status]
   return (
     <div className="files-row">
       <div className="files-row-top">
         <span className="files-row-name" title={path}>{name}</span>
-        <span className={`files-chip files-chip--${status}`}>{STATUS_LABEL[status]}</span>
+        <span className={`files-chip files-chip--${status}`}>{label}</span>
         {onCancel && (
           <button className="files-icon-btn files-icon-btn--sm" onClick={onCancel} title="Cancel">
             <X size={13} />

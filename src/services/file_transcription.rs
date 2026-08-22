@@ -46,12 +46,40 @@ const SAMPLE_RATE: u64 = 16_000;
 
 // ─── queue state ─────────────────────────────────────────────────────────────
 
-/// Lifecycle of one queued file. `Running` carries fractional progress in
-/// `[0.0, 1.0]`; the terminal states carry their result.
+/// Which pass a running file is in, surfaced so the UI can say what's actually
+/// happening instead of a bare "running" that sits at 0% during the slow early
+/// steps. Whisper loads its model, runs a fast VAD segmentation pass, then the
+/// slow transcription pass; Apple reports a one-off model-download step on first
+/// run before transcribing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileStage {
+    /// Loading the engine (Whisper model → Metal) or downloading a first-run
+    /// asset (Apple). Progress here is coarse or absent.
+    Loading,
+    /// Decoding + VAD segmentation — Whisper's phase 1, over the whole file.
+    Segmenting,
+    /// Engine inference over the segmented utterances.
+    Transcribing,
+}
+
+impl FileStage {
+    /// The wire tag the frontend keys on (see `FileJobDto.stage`).
+    fn as_str(self) -> &'static str {
+        match self {
+            FileStage::Loading => "loading",
+            FileStage::Segmenting => "segmenting",
+            FileStage::Transcribing => "transcribing",
+        }
+    }
+}
+
+/// Lifecycle of one queued file. `Running` carries the current [`FileStage`] and
+/// that stage's fractional progress in `[0.0, 1.0]`; the terminal states carry
+/// their result.
 #[derive(Debug, Clone)]
 pub enum JobStatus {
     Queued,
-    Running { progress: f32 },
+    Running { stage: FileStage, progress: f32 },
     Done { output: PathBuf },
     Failed { message: String },
     Cancelled,
@@ -86,20 +114,23 @@ impl FileJob {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let (status, progress, output, error) = match &self.status {
-            JobStatus::Queued => ("queued", None, None, None),
-            JobStatus::Running { progress } => ("running", Some(*progress), None, None),
-            JobStatus::Done { output } => {
-                ("done", None, Some(output.to_string_lossy().to_string()), None)
+        let (status, stage, progress, output, error) = match &self.status {
+            JobStatus::Queued => ("queued", None, None, None, None),
+            JobStatus::Running { stage, progress } => {
+                ("running", Some(stage.as_str()), Some(*progress), None, None)
             }
-            JobStatus::Failed { message } => ("failed", None, None, Some(message.clone())),
-            JobStatus::Cancelled => ("cancelled", None, None, None),
+            JobStatus::Done { output } => {
+                ("done", None, None, Some(output.to_string_lossy().to_string()), None)
+            }
+            JobStatus::Failed { message } => ("failed", None, None, None, Some(message.clone())),
+            JobStatus::Cancelled => ("cancelled", None, None, None, None),
         };
         FileJobDto {
             index,
             path: self.path.to_string_lossy().to_string(),
             name,
             status: status.to_string(),
+            stage: stage.map(str::to_string),
             progress,
             output,
             error,
@@ -113,7 +144,8 @@ impl FileJob {
 /// can be unit-tested with a mock in place of the real Whisper + VAD pipeline.
 pub trait FileTranscriber: Send + Sync + 'static {
     /// Transcribe `path`, invoking `on_entry` once per confirmed utterance in
-    /// order and `on_progress` with fractional progress in `[0.0, 1.0]`.
+    /// order and `on_progress` with the current [`FileStage`] and that stage's
+    /// fractional progress in `[0.0, 1.0]`.
     ///
     /// Must poll `cancel` and return early (`Ok`) when it is set — the caller
     /// discards the partial session. Returns `Err` on decode/transcribe failure,
@@ -122,7 +154,7 @@ pub trait FileTranscriber: Send + Sync + 'static {
         &self,
         path: &Path,
         cancel: &CancelToken,
-        on_progress: &mut dyn FnMut(f32),
+        on_progress: &mut dyn FnMut(FileStage, f32),
         on_entry: &mut dyn FnMut(TranscriptEntry),
     ) -> Result<(), String>;
 }
@@ -154,7 +186,7 @@ impl FileTranscriber for WhisperFileTranscriber {
         &self,
         path: &Path,
         cancel: &CancelToken,
-        on_progress: &mut dyn FnMut(f32),
+        on_progress: &mut dyn FnMut(FileStage, f32),
         on_entry: &mut dyn FnMut(TranscriptEntry),
     ) -> Result<(), String> {
         // Phase 1 — decode + segment. `drive_file` uses an unbounded channel, so it
@@ -167,10 +199,14 @@ impl FileTranscriber for WhisperFileTranscriber {
             .map_err(|e| format!("VAD init failed: {e}"))?;
 
         log::debug!("whisper file: decoding + segmenting {}", path.display());
-        // Driver progress covers phase 1 (decode + VAD segmentation) only, and the
-        // engine's own progress bar tracks phase 2 — but for a long file phase 1 can
-        // take a while with no UI feedback, so log it at coarse (~10%) granularity to
-        // show the VAD pass is advancing rather than hung.
+        // Announce Segmenting before the (event-less) decode so the UI shows the
+        // right stage during it, rather than sitting on the prior Loading label —
+        // `drive_file`'s own progress doesn't fire until decode finishes.
+        on_progress(FileStage::Segmenting, 0.0);
+        // Driver progress covers phase 1 (decode + VAD segmentation); phase 2 below
+        // reports the slow transcription pass. Surfacing both as distinct stages is
+        // what lets the UI show "Segmenting…" moving instead of sitting at 0% until
+        // the first utterance transcribes.
         let mut last_logged = 0.0f32;
         drive_file(
             path,
@@ -183,6 +219,7 @@ impl FileTranscriber for WhisperFileTranscriber {
                     last_logged = progress;
                     log::debug!("whisper file: segmenting {:.0}%", progress * 100.0);
                 }
+                on_progress(FileStage::Segmenting, progress);
             },
             self.speech_threshold,
             self.silence_endpoint_ms,
@@ -237,7 +274,7 @@ impl FileTranscriber for WhisperFileTranscriber {
                 timestamp: std::time::SystemTime::now(),
                 source_offset_ms,
             });
-            on_progress((i + 1) as f32 / total as f32);
+            on_progress(FileStage::Transcribing, (i + 1) as f32 / total as f32);
         }
         Ok(())
     }
@@ -310,7 +347,7 @@ impl FileTranscriber for AppleFileTranscriber {
         &self,
         path: &Path,
         cancel: &CancelToken,
-        on_progress: &mut dyn FnMut(f32),
+        on_progress: &mut dyn FnMut(FileStage, f32),
         on_entry: &mut dyn FnMut(TranscriptEntry),
     ) -> Result<(), String> {
         let mut child = Command::new(&self.binary)
@@ -358,9 +395,9 @@ impl FileTranscriber for AppleFileTranscriber {
             match serde_json::from_str::<HelperMsg>(&line) {
                 Ok(HelperMsg::Meta { duration_ms: d }) => duration_ms = Some(d),
                 Ok(HelperMsg::Asset { progress, .. }) => {
-                    // First-run model download; surface as coarse pre-progress.
+                    // First-run model download; surface as the Loading stage.
                     if let Some(p) = progress {
-                        on_progress(p.clamp(0.0, 1.0));
+                        on_progress(FileStage::Loading, p.clamp(0.0, 1.0));
                     }
                 }
                 Ok(HelperMsg::Segment { start_ms, end_ms, text }) => {
@@ -374,7 +411,7 @@ impl FileTranscriber for AppleFileTranscriber {
                     });
                     if let (Some(end), Some(total)) = (end_ms, duration_ms) {
                         if total > 0 {
-                            on_progress((end as f32 / total as f32).clamp(0.0, 1.0));
+                            on_progress(FileStage::Transcribing, (end as f32 / total as f32).clamp(0.0, 1.0));
                         }
                     }
                 }
@@ -643,7 +680,10 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
                         job.status = JobStatus::Cancelled;
                         Claim::Cancelled(job.to_dto(i))
                     } else {
-                        job.status = JobStatus::Running { progress: 0.0 };
+                        // Starts in Loading: the next thing the worker does is build
+                        // the engine (a slow Whisper/Metal load on the first file);
+                        // the transcriber then reports Segmenting/Transcribing itself.
+                        job.status = JobStatus::Running { stage: FileStage::Loading, progress: 0.0 };
                         Claim::Job {
                             index: i,
                             path: job.path.clone(),
@@ -697,9 +737,13 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
                 }
                 let transcriber = transcriber.as_ref().unwrap().as_ref();
 
-                let mut on_progress = |p: f32| {
-                    log::debug!("file transcription: job {index} progress {:.0}%", p * 100.0);
-                    inner.set_status(index, JobStatus::Running { progress: p });
+                let mut on_progress = |stage: FileStage, p: f32| {
+                    log::debug!(
+                        "file transcription: job {index} {} {:.0}%",
+                        stage.as_str(),
+                        p * 100.0
+                    );
+                    inner.set_status(index, JobStatus::Running { stage, progress: p });
                 };
                 // Catch a panic from deep in the engine (whisper-rs' C FFI, the VAD,
                 // or a decoder) instead of letting it unwind the worker thread. Two
@@ -829,9 +873,10 @@ pub enum TranscribeOutcome {
 /// batch worker and the folder watcher, so the "session per file → journal →
 /// render → export" write path lives in exactly one place.
 ///
-/// `on_progress` receives fractional progress in `[0.0, 1.0]`. On cancellation
-/// or failure the partial session is deleted and no file is written — the
-/// caller only has to map the returned [`TranscribeOutcome`] to its own UI state.
+/// `on_progress` receives the current [`FileStage`] and that stage's fractional
+/// progress in `[0.0, 1.0]`. On cancellation or failure the partial session is
+/// deleted and no file is written — the caller only has to map the returned
+/// [`TranscribeOutcome`] to its own UI state.
 pub fn transcribe_to_file(
     store: &SessionStore,
     transcriber: &dyn FileTranscriber,
@@ -839,7 +884,7 @@ pub fn transcribe_to_file(
     output: &Path,
     format: Format,
     cancel: &CancelToken,
-    on_progress: &mut dyn FnMut(f32),
+    on_progress: &mut dyn FnMut(FileStage, f32),
 ) -> TranscribeOutcome {
     let stem = path
         .file_stem()
@@ -950,7 +995,7 @@ mod tests {
             &self,
             _path: &Path,
             cancel: &CancelToken,
-            on_progress: &mut dyn FnMut(f32),
+            on_progress: &mut dyn FnMut(FileStage, f32),
             on_entry: &mut dyn FnMut(TranscriptEntry),
         ) -> Result<(), String> {
             let n = self.calls.fetch_add(1, Ordering::SeqCst);
@@ -969,7 +1014,7 @@ mod tests {
                             timestamp: std::time::SystemTime::now(),
                             source_offset_ms: Some((i as u64) * 1000),
                         });
-                        on_progress((i + 1) as f32 / total as f32);
+                        on_progress(FileStage::Transcribing, (i + 1) as f32 / total as f32);
                     }
                     Ok(())
                 }
@@ -1220,7 +1265,7 @@ mod tests {
             let e = Arc::clone(&entries);
             let p = Arc::clone(&last_progress);
             let mut on_entry = move |entry: TranscriptEntry| e.lock().unwrap().push(entry);
-            let mut on_progress = move |v: f32| *p.lock().unwrap() = v;
+            let mut on_progress = move |_stage: FileStage, v: f32| *p.lock().unwrap() = v;
             t.run(Path::new("audio.wav"), cancel, &mut on_progress, &mut on_entry)
         };
         let entries = Arc::try_unwrap(entries).unwrap().into_inner().unwrap();

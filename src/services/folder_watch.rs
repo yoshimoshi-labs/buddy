@@ -36,7 +36,7 @@ use crate::settings::{derive_watch_rule_name, new_watch_rule_id, FolderWatchConf
 use crate::store::SessionStore;
 
 use super::file_transcription::{
-    collect_media, format_ext, make_file_transcriber, mirrored_output, transcribe_to_file,
+    collect_media, format_ext, make_file_transcriber, mirrored_output, transcribe_to_file, FileStage,
     TranscribeOutcome, MEDIA_EXTS,
 };
 use super::{EventSink, FileTranscriptionService, ModelService, SettingsService};
@@ -635,7 +635,9 @@ impl Worker {
             *self.current.lock().unwrap() = Some((rule.id.clone(), Arc::clone(&cancel)));
             self.emit(&rule.id, &path, &name, "running", Some(0.0), None, None);
 
-            let mut on_progress = |p: f32| {
+            // The watch activity log shows a single "running" state, so the stage
+            // label is unused here (the file-upload queue is where stages surface).
+            let mut on_progress = |_stage: FileStage, p: f32| {
                 self.emit(&rule.id, &path, &name, "running", Some(p), None, None);
             };
             let outcome = transcribe_to_file(

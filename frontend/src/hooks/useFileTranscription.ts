@@ -74,7 +74,18 @@ export function useFileTranscription(): FileTranscription {
       // whole current queue — the service doesn't emit per-row `queued` events,
       // so hydrate from those rows; live changes then arrive as events.
       const rows = await backend.startFileBatch(files, folders, outputDir, format, extensions)
-      setJobs(rows)
+      // `rows` is a snapshot taken at enqueue time: every row is `queued`. A
+      // worker can claim a file and emit a `file-job-update` before this promise
+      // resolves, so blindly replacing state would clobber that advanced row back
+      // to `queued` (and, since decode emits no events, it would stay stuck there).
+      // Jobs only ever move forward, so keep any row we already know is past
+      // `queued` and take the snapshot only for rows we haven't advanced yet.
+      setJobs(prev =>
+        rows.map(row => {
+          const existing = prev[row.index]
+          return existing && existing.status !== 'queued' ? existing : row
+        }),
+      )
     },
     [],
   )
