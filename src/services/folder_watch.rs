@@ -36,7 +36,8 @@ use crate::settings::{derive_watch_rule_name, new_watch_rule_id, FolderWatchConf
 use crate::store::SessionStore;
 
 use super::file_transcription::{
-    format_ext, make_file_transcriber, transcribe_to_file, TranscribeOutcome,
+    collect_media, format_ext, make_file_transcriber, mirrored_output, transcribe_to_file,
+    TranscribeOutcome, MEDIA_EXTS,
 };
 use super::{EventSink, FileTranscriptionService, ModelService, SettingsService};
 
@@ -46,10 +47,6 @@ const POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// A file must present the same `(size, mtime)` across this many consecutive
 /// scans before it's transcribed — a cheap "finished copying" guard.
 const STABLE_SCANS: u32 = 2;
-
-/// Supported input media extensions (lower-cased comparison). Mirrors the
-/// file-upload picker's filter.
-const MEDIA_EXTS: &[&str] = &["wav", "mp3", "m4a"];
 
 /// How many activity-log entries to retain (in total, across rules) for UI
 /// hydration.
@@ -549,7 +546,7 @@ impl Worker {
             // so generated transcripts (and any move/copy churn there) never feed
             // back in.
             let mut candidates = Vec::new();
-            collect_media(&input, &output, &mut candidates);
+            collect_media(&input, MEDIA_EXTS, Some(&output), &mut candidates);
             for path in self.advance_stability(&rule.id, &candidates) {
                 ready.push((rule.clone(), path));
             }
@@ -742,48 +739,6 @@ impl Worker {
     }
 }
 
-// ─── path helpers ────────────────────────────────────────────────────────────
-
-/// Recursively collect supported media files under `dir`, skipping hidden
-/// entries and anything inside `skip` (the output tree).
-fn collect_media(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
-    if dir == skip {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') {
-            continue; // skip hidden files/dirs
-        }
-        let Ok(file_type) = entry.file_type() else { continue };
-        if file_type.is_dir() {
-            collect_media(&path, skip, out);
-        } else if file_type.is_file() && is_media(&path) {
-            out.push(path);
-        }
-    }
-}
-
-fn is_media(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| MEDIA_EXTS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
-}
-
-/// Map an input file to its transcript path under the output tree, preserving the
-/// subfolder structure relative to `input`. Falls back to a flat filename if the
-/// path isn't under `input`.
-fn mirrored_output(input: &Path, output: &Path, file: &Path, ext: &str) -> PathBuf {
-    let rel = file
-        .strip_prefix(input)
-        .unwrap_or_else(|_| Path::new(file.file_name().unwrap_or(file.as_os_str())));
-    output.join(rel).with_extension(ext)
-}
-
 // ─── tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -803,53 +758,6 @@ mod tests {
             format: "txt".to_string(),
             enabled: true,
         }
-    }
-
-    #[test]
-    fn is_media_matches_supported_extensions_case_insensitively() {
-        assert!(is_media(Path::new("a.wav")));
-        assert!(is_media(Path::new("a.MP3")));
-        assert!(is_media(Path::new("dir/b.m4a")));
-        assert!(!is_media(Path::new("a.txt")));
-        assert!(!is_media(Path::new("a")));
-    }
-
-    #[test]
-    fn mirrored_output_preserves_subtree() {
-        let input = Path::new("/in");
-        let output = Path::new("/out");
-        assert_eq!(
-            mirrored_output(input, output, Path::new("/in/sub/a.mp3"), "txt"),
-            PathBuf::from("/out/sub/a.txt"),
-        );
-        assert_eq!(
-            mirrored_output(input, output, Path::new("/in/a.wav"), "md"),
-            PathBuf::from("/out/a.md"),
-        );
-    }
-
-    #[test]
-    fn collect_media_recurses_and_skips_hidden_and_output() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("sub")).unwrap();
-        std::fs::create_dir_all(root.join("out")).unwrap();
-        std::fs::create_dir_all(root.join(".hidden")).unwrap();
-        std::fs::write(root.join("a.wav"), b"x").unwrap();
-        std::fs::write(root.join("sub/b.mp3"), b"x").unwrap();
-        std::fs::write(root.join("note.txt"), b"x").unwrap();
-        std::fs::write(root.join(".secret.wav"), b"x").unwrap();
-        std::fs::write(root.join(".hidden/c.wav"), b"x").unwrap();
-        std::fs::write(root.join("out/d.wav"), b"x").unwrap();
-
-        let mut found = Vec::new();
-        collect_media(root, &root.join("out"), &mut found);
-        let mut names: Vec<String> = found
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
-            .collect();
-        names.sort();
-        assert_eq!(names, vec!["a.wav", "b.mp3"]);
     }
 
     #[test]

@@ -57,13 +57,23 @@ pub enum JobStatus {
     Cancelled,
 }
 
-/// One row of the queue. Carries its own `output_dir`/`format` so files added in
-/// a later call can target a different destination than earlier ones. `cancel` is
-/// flipped to request that this file stop (between frames while running, or before
-/// it starts while queued).
+/// One unit of work handed to [`FileTranscriptionService::start_batch`]: decode
+/// `input` and write the rendered transcript to `output` (full path, extension
+/// included). The caller decides the destination layout — flat for hand-picked
+/// files, mirrored under an output tree for files expanded from a folder — so the
+/// queue itself stays layout-agnostic.
+pub struct BatchItem {
+    pub input: PathBuf,
+    pub output: PathBuf,
+}
+
+/// One row of the queue. Carries its own precomputed `output`/`format` so files
+/// added in a later call can target a different destination than earlier ones.
+/// `cancel` is flipped to request that this file stop (between frames while
+/// running, or before it starts while queued).
 struct FileJob {
     path: PathBuf,
-    output_dir: PathBuf,
+    output: PathBuf,
     format: Format,
     status: JobStatus,
     cancel: CancelToken,
@@ -492,12 +502,12 @@ impl FileTranscriptionService {
     /// batch is already in flight; they queue behind whatever is running.
     ///
     /// The pool runs up to `max_concurrent` files at once (clamped to ≥1); each
-    /// worker builds its own transcriber from `factory`. Every file carries its
-    /// own `output_dir`/`format`, so a later add can target a different folder.
+    /// worker builds its own transcriber from `factory`. Every item carries its
+    /// own precomputed `output`, so one call can mix flat and mirrored
+    /// destinations and a later add can target a different folder.
     pub fn start_batch(
         &self,
-        files: Vec<PathBuf>,
-        output_dir: PathBuf,
+        items: Vec<BatchItem>,
         format: Format,
         max_concurrent: usize,
         factory: TranscriberFactory,
@@ -508,10 +518,10 @@ impl FileTranscriptionService {
         // lock, so the reservation can't race a worker exiting (see `QueueState`).
         let (dtos, to_spawn) = {
             let mut st = self.inner.state.lock().unwrap();
-            for path in files {
+            for item in items {
                 st.jobs.push(FileJob {
-                    path,
-                    output_dir: output_dir.clone(),
+                    path: item.input,
+                    output: item.output,
                     format,
                     status: JobStatus::Queued,
                     cancel: Arc::new(AtomicBool::new(false)),
@@ -584,7 +594,7 @@ enum Claim {
     Job {
         index: usize,
         path: PathBuf,
-        output_dir: PathBuf,
+        output: PathBuf,
         format: Format,
         cancel: CancelToken,
         dto: FileJobDto,
@@ -615,7 +625,7 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
                         Claim::Job {
                             index: i,
                             path: job.path.clone(),
-                            output_dir: job.output_dir.clone(),
+                            output: job.output.clone(),
                             format: job.format,
                             cancel,
                             dto: job.to_dto(i),
@@ -639,7 +649,7 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
             Claim::Cancelled(dto) => {
                 inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
             }
-            Claim::Job { index, path, output_dir, format, cancel, dto } => {
+            Claim::Job { index, path, output, format, cancel, dto } => {
                 inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
 
                 // Build this worker's engine on its first file; reuse it after.
@@ -653,12 +663,6 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
                     }
                 }
                 let transcriber = transcriber.as_ref().unwrap().as_ref();
-
-                let stem = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "transcript".to_string());
-                let output = output_dir.join(format!("{stem}.{}", format_ext(format)));
 
                 let mut on_progress =
                     |p: f32| inner.set_status(index, JobStatus::Running { progress: p });
@@ -687,6 +691,55 @@ pub fn format_ext(format: Format) -> &'static str {
         Format::Txt => "txt",
         Format::Md => "md",
     }
+}
+
+// ─── media discovery (shared by the batch command and the folder watcher) ────
+
+/// Default supported input media extensions (lower-cased comparison). The folder
+/// watcher scans for all of these; the file-upload folder picker lets the user
+/// narrow to a subset.
+pub const MEDIA_EXTS: &[&str] = &["wav", "mp3", "m4a"];
+
+/// Whether `path`'s extension is one of `exts` (case-insensitive).
+pub fn is_media(path: &Path, exts: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Recursively collect files under `dir` whose extension is in `exts`, skipping
+/// hidden entries and — when `skip` is `Some` — anything inside that tree (used
+/// to keep a generated-output folder from feeding back in).
+pub fn collect_media(dir: &Path, exts: &[&str], skip: Option<&Path>, out: &mut Vec<PathBuf>) {
+    if skip == Some(dir) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue; // skip hidden files/dirs
+        }
+        let Ok(file_type) = entry.file_type() else { continue };
+        if file_type.is_dir() {
+            collect_media(&path, exts, skip, out);
+        } else if file_type.is_file() && is_media(&path, exts) {
+            out.push(path);
+        }
+    }
+}
+
+/// Map an input `file` to its transcript path under `output`, preserving the
+/// subfolder structure relative to `input`. Falls back to a flat filename if the
+/// path isn't under `input`.
+pub fn mirrored_output(input: &Path, output: &Path, file: &Path, ext: &str) -> PathBuf {
+    let rel = file
+        .strip_prefix(input)
+        .unwrap_or_else(|_| Path::new(file.file_name().unwrap_or(file.as_os_str())));
+    output.join(rel).with_extension(ext)
 }
 
 /// Outcome of transcribing one file to disk via [`transcribe_to_file`].
@@ -869,6 +922,17 @@ mod tests {
         Arc::new(move || Ok(Arc::clone(&mock) as Arc<dyn FileTranscriber>))
     }
 
+    /// Build flat batch items writing `<name>.<ext>` for each source under `out`.
+    fn flat_items(out: &Path, names: &[&str], ext: &str) -> Vec<BatchItem> {
+        names
+            .iter()
+            .map(|n| BatchItem {
+                input: out.join(format!("{n}.wav")),
+                output: out.join(format!("{n}.{ext}")),
+            })
+            .collect()
+    }
+
     /// Poll until the batch goes idle (or time out).
     fn wait_idle(svc: &FileTranscriptionService) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -889,12 +953,12 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let (svc, _rx) = service(&dir);
 
-        let files = vec![out.join("a.wav"), out.join("b.wav")];
         let mock = MockTranscriber::new(vec![
             Outcome::Ok(vec!["hello".into()]),
             Outcome::Ok(vec!["world".into(), "again".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
+        svc.start_batch(flat_items(&out, &["a", "b"], "txt"), Format::Txt, 1, factory_of(mock))
+            .unwrap();
         wait_idle(&svc);
 
         assert_eq!(statuses(&svc), vec!["done", "done"]);
@@ -911,13 +975,13 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let (svc, _rx) = service(&dir);
 
-        let files = vec![out.join("a.wav"), out.join("bad.wav"), out.join("c.wav")];
         let mock = MockTranscriber::new(vec![
             Outcome::Ok(vec!["ok one".into()]),
             Outcome::Fail("boom".into()),
             Outcome::Ok(vec!["ok three".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
+        svc.start_batch(flat_items(&out, &["a", "bad", "c"], "txt"), Format::Txt, 1, factory_of(mock))
+            .unwrap();
         wait_idle(&svc);
 
         assert_eq!(statuses(&svc), vec!["done", "failed", "done"]);
@@ -937,13 +1001,13 @@ mod tests {
         let (svc, _rx) = service(&dir);
 
         // First file blocks until cancelled; the rest are still queued.
-        let files = vec![out.join("a.wav"), out.join("b.wav"), out.join("c.wav")];
         let mock = MockTranscriber::new(vec![
             Outcome::WaitForCancel,
             Outcome::Ok(vec!["never".into()]),
             Outcome::Ok(vec!["never".into()]),
         ]);
-        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
+        svc.start_batch(flat_items(&out, &["a", "b", "c"], "txt"), Format::Txt, 1, factory_of(mock))
+            .unwrap();
 
         // Wait until the first file is actually running before cancelling.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -966,7 +1030,6 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let (svc, _rx) = service(&dir);
 
-        let files = vec![out.join("a.wav"), out.join("b.wav")];
         let mock = MockTranscriber::new(vec![
             Outcome::Ok(vec!["first".into()]),
             Outcome::Ok(vec!["second".into()]),
@@ -974,7 +1037,8 @@ mod tests {
         // Cancel the second file before starting; a blocking first file keeps the
         // batch alive long enough for the cancel to land while file 2 is queued.
         svc.cancel_file(999); // out of range is a no-op
-        svc.start_batch(files, out.clone(), Format::Txt, 1, factory_of(mock)).unwrap();
+        svc.start_batch(flat_items(&out, &["a", "b"], "txt"), Format::Txt, 1, factory_of(mock))
+            .unwrap();
         svc.cancel_file(1);
         wait_idle(&svc);
 
@@ -998,7 +1062,7 @@ mod tests {
             Outcome::WaitForCancel,
             Outcome::Ok(vec!["second".into()]),
         ]);
-        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, 1, factory_of(Arc::clone(&mock)))
+        svc.start_batch(flat_items(&out, &["a"], "txt"), Format::Txt, 1, factory_of(Arc::clone(&mock)))
             .unwrap();
 
         // Wait until the first file is actually running before adding the second.
@@ -1009,7 +1073,7 @@ mod tests {
         }
 
         let rows = svc
-            .start_batch(vec![out.join("b.wav")], out.clone(), Format::Md, 1, factory_of(mock))
+            .start_batch(flat_items(&out, &["b"], "md"), Format::Md, 1, factory_of(mock))
             .unwrap();
         // The returned queue is the whole thing: the running file plus the new one.
         assert_eq!(rows.len(), 2);
@@ -1146,7 +1210,7 @@ sleep 30
         let (svc, rx) = service(&dir);
 
         let mock = MockTranscriber::new(vec![Outcome::Ok(vec!["a".into()])]);
-        svc.start_batch(vec![out.join("a.wav")], out.clone(), Format::Txt, 1, factory_of(mock))
+        svc.start_batch(flat_items(&out, &["a"], "txt"), Format::Txt, 1, factory_of(mock))
             .unwrap();
         wait_idle(&svc);
 
@@ -1157,5 +1221,67 @@ sleep 30
         assert!(events
             .iter()
             .any(|e| matches!(e, SessionEvent::FileBatchDone)));
+    }
+
+    // ─── media discovery helpers ─────────────────────────────────────────────
+
+    #[test]
+    fn is_media_matches_requested_extensions_case_insensitively() {
+        assert!(is_media(Path::new("a.wav"), MEDIA_EXTS));
+        assert!(is_media(Path::new("a.MP3"), MEDIA_EXTS));
+        assert!(is_media(Path::new("dir/b.m4a"), MEDIA_EXTS));
+        assert!(!is_media(Path::new("a.txt"), MEDIA_EXTS));
+        assert!(!is_media(Path::new("a"), MEDIA_EXTS));
+        // A narrowed set only matches its own extensions.
+        assert!(is_media(Path::new("a.wav"), &["wav"]));
+        assert!(!is_media(Path::new("a.mp3"), &["wav"]));
+    }
+
+    #[test]
+    fn mirrored_output_preserves_subtree() {
+        let input = Path::new("/in");
+        let output = Path::new("/out");
+        assert_eq!(
+            mirrored_output(input, output, Path::new("/in/sub/a.mp3"), "txt"),
+            PathBuf::from("/out/sub/a.txt"),
+        );
+        assert_eq!(
+            mirrored_output(input, output, Path::new("/in/a.wav"), "md"),
+            PathBuf::from("/out/a.md"),
+        );
+    }
+
+    #[test]
+    fn collect_media_recurses_and_honors_ext_filter_and_skip() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        std::fs::write(root.join("a.wav"), b"x").unwrap();
+        std::fs::write(root.join("sub/b.mp3"), b"x").unwrap();
+        std::fs::write(root.join("note.txt"), b"x").unwrap();
+        std::fs::write(root.join(".secret.wav"), b"x").unwrap();
+        std::fs::write(root.join(".hidden/c.wav"), b"x").unwrap();
+        std::fs::write(root.join("out/d.wav"), b"x").unwrap();
+
+        // Default extensions, skipping the output tree.
+        let mut found = Vec::new();
+        collect_media(root, MEDIA_EXTS, Some(&root.join("out")), &mut found);
+        let mut names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["a.wav", "b.mp3"]);
+
+        // Narrowing to wav drops the mp3.
+        let mut wavs = Vec::new();
+        collect_media(root, &["wav"], Some(&root.join("out")), &mut wavs);
+        let names: Vec<String> = wavs
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["a.wav"]);
     }
 }

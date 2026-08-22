@@ -9,7 +9,13 @@ export interface FileTranscription {
    * live recording). Derived from the queue: true while any row is queued or
    * running. */
   active: boolean
-  startBatch: (files: string[], outputDir: string, format: 'txt' | 'md') => Promise<void>
+  startBatch: (
+    files: string[],
+    folders: string[],
+    outputDir: string,
+    format: 'txt' | 'md',
+    extensions: string[],
+  ) => Promise<void>
   cancelJob: (index: number) => void
   cancelBatch: () => void
   /** Dismiss the (terminal) queue. Adhoc runs don't persist — the real output
@@ -57,11 +63,17 @@ export function useFileTranscription(): FileTranscription {
   }, [])
 
   const startBatch = useCallback(
-    async (files: string[], outputDir: string, format: 'txt' | 'md') => {
+    async (
+      files: string[],
+      folders: string[],
+      outputDir: string,
+      format: 'txt' | 'md',
+      extensions: string[],
+    ) => {
       // Appends to the queue (behind anything already running) and returns the
       // whole current queue — the service doesn't emit per-row `queued` events,
       // so hydrate from those rows; live changes then arrive as events.
-      const rows = await backend.startFileBatch(files, outputDir, format)
+      const rows = await backend.startFileBatch(files, folders, outputDir, format, extensions)
       setJobs(rows)
     },
     [],

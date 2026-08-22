@@ -75,6 +75,7 @@ pub fn run() {
             export_session,
             restore_session,
             start_file_batch,
+            scan_media_folder,
             cancel_file_job,
             cancel_file_batch,
             file_batch_status,

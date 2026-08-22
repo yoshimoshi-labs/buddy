@@ -19,26 +19,15 @@
 
 /* ─── header ─────────────────────────────────────────────────────────────── */
 
+/* No page title — the "Files" tab in the title bar names the surface. The
+   header is a quiet right-aligned toolbar that only appears once there's
+   content; on an empty page the centered hero owns the actions instead. */
 .files-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 2px 0;
-}
-
-.files-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.1px;
-  color: var(--text);
-}
-
-.files-header-actions {
-  display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  padding: 2px 2px 0;
 }
 
 /* ─── notes ──────────────────────────────────────────────────────────────── */
@@ -340,6 +329,72 @@
   border-color: color-mix(in srgb, var(--accent) 40%, var(--field-border));
 }
 
+/* Folder chip: a staged directory that expands to N mirrored transcripts. */
+.files-chip-folder {
+  background: color-mix(in srgb, var(--accent) 8%, var(--field));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--field-border));
+}
+
+.files-chip-folder--empty {
+  opacity: 0.55;
+}
+
+.files-chip-count {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ─── folder file-type checkboxes ────────────────────────────────────────── */
+
+.files-types {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.files-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  font-size: 12px;
+  color: var(--subtext);
+  cursor: pointer;
+  user-select: none;
+}
+
+.files-check--on {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--field-border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--field));
+}
+
+.files-check input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.files-types-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ─── section head (tray) ────────────────────────────────────────────────── */
 
 .files-tray {
@@ -355,12 +410,38 @@
   justify-content: space-between;
 }
 
+.files-section-head-l {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
 .files-section-title {
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   color: var(--subtext);
+}
+
+.files-region-count {
+  font-size: 11.5px;
+  color: var(--subtext);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Region header for the always-present watch-rules group. Sits as a direct
+   child of the scroll column, so the 12px column gap frames it. */
+.files-region-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px 0;
+  margin-top: 2px;
 }
 
 /* ─── watch rule card ────────────────────────────────────────────────────── */

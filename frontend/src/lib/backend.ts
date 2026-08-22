@@ -74,8 +74,18 @@ export const exportTranscript = () => invoke<string | null>('export_transcript')
 
 // ── File transcription ───────────────────────────────────────────────────────
 
-export const startFileBatch = (files: string[], outputDir: string, format: 'txt' | 'md') =>
-  invoke<FileJobDto[]>('start_file_batch', { files, outputDir, format })
+export const startFileBatch = (
+  files: string[],
+  folders: string[],
+  outputDir: string,
+  format: 'txt' | 'md',
+  extensions: string[],
+) => invoke<FileJobDto[]>('start_file_batch', { files, folders, outputDir, format, extensions })
+
+/** Recursively list transcribable media under `folder` matching `extensions`
+ * (empty = every supported type). Backs the composer's per-folder match count. */
+export const scanMediaFolder = (folder: string, extensions: string[]) =>
+  invoke<string[]>('scan_media_folder', { folder, extensions })
 export const cancelFileJob = (index: number) =>
   invoke<void>('cancel_file_job', { index })
 export const cancelFileBatch = () => invoke<void>('cancel_file_batch')
