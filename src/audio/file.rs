@@ -192,6 +192,11 @@ where
     P: FnMut(f32),
 {
     let (interleaved, sample_rate, channels) = decode_audio(path)?;
+    log::debug!(
+        "drive_file: decoded {} — {} samples, {sample_rate} Hz, {channels} ch",
+        path.display(),
+        interleaved.len()
+    );
     // Already mono (common for voice uploads): take the buffer as-is instead of
     // allocating and copying a second full-length Vec.
     let mono = if channels == 1 {

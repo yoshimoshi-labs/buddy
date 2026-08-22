@@ -162,16 +162,28 @@ impl FileTranscriber for WhisperFileTranscriber {
         // utterances, then transcribe them in phase 2. Progress therefore tracks the
         // slow transcription pass, not the driver's sample offset.
         let (chunk_tx, chunk_rx) = std::sync::mpsc::channel();
+        log::debug!("whisper file: building Silero VAD for {}", path.display());
         let vad = crate::audio::segmenter::build_silero_vad()
             .map_err(|e| format!("VAD init failed: {e}"))?;
 
+        log::debug!("whisper file: decoding + segmenting {}", path.display());
+        // Driver progress covers phase 1 (decode + VAD segmentation) only, and the
+        // engine's own progress bar tracks phase 2 — but for a long file phase 1 can
+        // take a while with no UI feedback, so log it at coarse (~10%) granularity to
+        // show the VAD pass is advancing rather than hung.
+        let mut last_logged = 0.0f32;
         drive_file(
             path,
             AudioSource::Mic,
             vad,
             chunk_tx,
             cancel,
-            |_progress| {}, // driver-level progress is phase 1 only; see above
+            |progress| {
+                if progress - last_logged >= 0.1 || progress >= 1.0 {
+                    last_logged = progress;
+                    log::debug!("whisper file: segmenting {:.0}%", progress * 100.0);
+                }
+            },
             self.speech_threshold,
             self.silence_endpoint_ms,
         )
@@ -188,11 +200,21 @@ impl FileTranscriber for WhisperFileTranscriber {
             .filter(|c| c.pass == ChunkPass::Confirmed)
             .collect();
         let total = chunks.len().max(1);
+        log::debug!(
+            "whisper file: {} segmented into {} confirmed utterance(s)",
+            path.display(),
+            chunks.len()
+        );
 
         for (i, chunk) in chunks.into_iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
+            log::debug!(
+                "whisper file: transcribing utterance {}/{total} ({} samples)",
+                i + 1,
+                chunk.samples.len()
+            );
             // Cancellable so a long utterance aborts mid-inference instead of
             // only being checked between utterances.
             let text = self
@@ -642,21 +664,32 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
         match claim {
             Claim::Empty { last } => {
                 if last {
+                    log::info!("file transcription: queue drained, batch complete");
                     inner.sink.emit_session(&SessionEvent::FileBatchDone);
+                } else {
+                    log::debug!("file transcription: worker retiring, no work left");
                 }
                 return;
             }
             Claim::Cancelled(dto) => {
+                log::info!("file transcription: job {} cancelled while queued", dto.index);
                 inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
             }
             Claim::Job { index, path, output, format, cancel, dto } => {
+                log::info!(
+                    "file transcription: starting job {index} — {} -> {}",
+                    path.display(),
+                    output.display()
+                );
                 inner.sink.emit_session(&SessionEvent::FileJobUpdate { job: dto });
 
                 // Build this worker's engine on its first file; reuse it after.
                 if transcriber.is_none() {
+                    log::info!("file transcription: loading engine for job {index}…");
                     match (factory)() {
                         Ok(t) => transcriber = Some(t),
                         Err(e) => {
+                            log::error!("file transcription: engine load failed for job {index}: {e}");
                             inner.set_status(index, JobStatus::Failed { message: e });
                             continue;
                         }
@@ -664,24 +697,63 @@ fn run_worker(inner: Arc<Inner>, factory: TranscriberFactory) {
                 }
                 let transcriber = transcriber.as_ref().unwrap().as_ref();
 
-                let mut on_progress =
-                    |p: f32| inner.set_status(index, JobStatus::Running { progress: p });
-                let status = match transcribe_to_file(
-                    &inner.store,
-                    transcriber,
-                    &path,
-                    &output,
-                    format,
-                    &cancel,
-                    &mut on_progress,
-                ) {
-                    TranscribeOutcome::Done(output) => JobStatus::Done { output },
-                    TranscribeOutcome::Cancelled => JobStatus::Cancelled,
-                    TranscribeOutcome::Failed(message) => JobStatus::Failed { message },
+                let mut on_progress = |p: f32| {
+                    log::debug!("file transcription: job {index} progress {:.0}%", p * 100.0);
+                    inner.set_status(index, JobStatus::Running { progress: p });
+                };
+                // Catch a panic from deep in the engine (whisper-rs' C FFI, the VAD,
+                // or a decoder) instead of letting it unwind the worker thread. Two
+                // reasons: it keeps a single bad file's failure isolated to that file
+                // (§14, same as an `Err`), and — critically — it lets the worker reach
+                // its retirement `workers -= 1` below. A worker that unwound past that
+                // point would leak its pool slot, so every later batch would compute
+                // `to_spawn == 0` and its files would sit `queued` forever.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    transcribe_to_file(
+                        &inner.store,
+                        transcriber,
+                        &path,
+                        &output,
+                        format,
+                        &cancel,
+                        &mut on_progress,
+                    )
+                }));
+                let status = match outcome {
+                    Ok(TranscribeOutcome::Done(output)) => {
+                        log::info!("file transcription: job {index} done -> {}", output.display());
+                        JobStatus::Done { output }
+                    }
+                    Ok(TranscribeOutcome::Cancelled) => {
+                        log::info!("file transcription: job {index} cancelled mid-run");
+                        JobStatus::Cancelled
+                    }
+                    Ok(TranscribeOutcome::Failed(message)) => {
+                        log::error!("file transcription: job {index} failed: {message}");
+                        JobStatus::Failed { message }
+                    }
+                    Err(panic) => {
+                        let message = format!("transcription panicked: {}", panic_message(&*panic));
+                        log::error!("file transcription: job {index} {message}");
+                        JobStatus::Failed { message }
+                    }
                 };
                 inner.set_status(index, status);
             }
         }
+    }
+}
+
+/// Best-effort human-readable message from a caught panic payload. Panics carry
+/// either a `&str` (`panic!("literal")`) or a `String` (`panic!("{x}")`); anything
+/// else is opaque.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = panic.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = panic.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
     }
 }
 
@@ -858,6 +930,8 @@ mod tests {
         Ok(Vec<String>),
         /// Fail this file.
         Fail(String),
+        /// Panic while transcribing this file (simulates an engine/FFI panic).
+        Panic(String),
         /// Spin until cancelled, then return early (simulates a long file).
         WaitForCancel,
     }
@@ -900,6 +974,7 @@ mod tests {
                     Ok(())
                 }
                 Outcome::Fail(msg) => Err(msg),
+                Outcome::Panic(msg) => panic!("{msg}"),
                 Outcome::WaitForCancel => {
                     while !cancel.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(1));
@@ -991,6 +1066,41 @@ mod tests {
         assert!(out.join("c.txt").exists());
         let failed = &svc.status()[1];
         assert_eq!(failed.error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn panic_is_isolated_and_leaves_the_pool_usable() {
+        let dir = TempDir::new().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (svc, _rx) = service(&dir);
+
+        // A file whose engine panics mid-transcription must fail just that file
+        // (§14) and leave siblings unaffected.
+        let mock = MockTranscriber::new(vec![
+            Outcome::Ok(vec!["ok one".into()]),
+            Outcome::Panic("engine exploded".into()),
+            Outcome::Ok(vec!["ok three".into()]),
+        ]);
+        svc.start_batch(flat_items(&out, &["a", "boom", "c"], "txt"), Format::Txt, 1, factory_of(mock))
+            .unwrap();
+        wait_idle(&svc);
+
+        assert_eq!(statuses(&svc), vec!["done", "failed", "done"]);
+        assert!(!out.join("boom.txt").exists());
+        assert!(out.join("a.txt").exists());
+        assert!(out.join("c.txt").exists());
+
+        // The regression this guards: a panicking worker used to leak its pool
+        // slot, so the next batch would never spawn a worker and its file would
+        // sit `queued` forever. A fresh batch must still run to completion.
+        let mock2 = MockTranscriber::new(vec![Outcome::Ok(vec!["later".into()])]);
+        svc.start_batch(flat_items(&out, &["d"], "txt"), Format::Txt, 1, factory_of(mock2))
+            .unwrap();
+        wait_idle(&svc);
+
+        assert_eq!(svc.status().last().unwrap().status, "done");
+        assert!(out.join("d.txt").exists());
     }
 
     #[test]
